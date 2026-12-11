@@ -19,6 +19,14 @@ import com.ironveil.arksms.backup.BackupFileInfo
 import com.ironveil.arksms.backup.BackupFolderAccess
 import com.ironveil.arksms.backup.BackupFormat
 import com.ironveil.arksms.backup.readManifest
+import com.ironveil.arksms.sms.DefaultSmsApp
+import android.app.role.RoleManager
+import android.content.ActivityNotFoundException
+import android.provider.Settings
+import android.provider.Telephony
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.ColorScheme
@@ -105,11 +113,24 @@ private class AndroidBackupFolderAccess(private val context: Context) : BackupFo
                     lastModified = file.lastModified(),
                     manifest = runCatching {
                         context.contentResolver.openInputStream(file.uri)?.use { readManifest(it) }
-                    }.getOrNull()
+                    }.getOrNull(),
+                    location = file.uri.toString()
                 )
             }
             .sortedByDescending { it.createdAt }
     }
+
+    override fun describe(file: String): BackupFileInfo? = runCatching {
+        val uri = Uri.parse(file)
+        val doc = DocumentFile.fromSingleUri(context, uri) ?: return null
+        BackupFileInfo(
+            name = doc.name ?: "backup",
+            sizeBytes = doc.length(),
+            lastModified = doc.lastModified(),
+            manifest = context.contentResolver.openInputStream(uri)?.use { readManifest(it) },
+            location = file
+        )
+    }.getOrNull()
 }
 
 @Composable
@@ -150,3 +171,64 @@ actual fun rememberBackupPermissionRequest(onResult: (granted: Boolean) -> Unit)
 actual fun formatDateTime(millis: Long): String =
     java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
         .format(java.util.Date(millis))
+
+@Composable
+actual fun rememberDefaultSmsAppState(): DefaultSmsAppState {
+    val context = LocalContext.current
+    var isDefault by remember { mutableStateOf(DefaultSmsApp.isDefault(context)) }
+    // Checked again each time Ark SMS comes back (for example from Default apps settings)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) isDefault = DefaultSmsApp.isDefault(context)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val pending = remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        isDefault = DefaultSmsApp.isDefault(context)
+        pending.value?.invoke(isDefault)
+        pending.value = null
+    }
+    return DefaultSmsAppState(
+        isDefault = isDefault,
+        request = { onResult ->
+            if (DefaultSmsApp.isDefault(context)) onResult(true)
+            else {
+                pending.value = onResult
+                val intent = if (Build.VERSION.SDK_INT >= 29) {
+                    context.getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_SMS)
+                } else {
+                    Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT)
+                        .putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, context.packageName)
+                }
+                launcher.launch(intent)
+            }
+        },
+        openDefaultAppsSettings = { openDefaultAppsSettings(context) }
+    )
+}
+
+/** Android's Default apps settings (where the default texting app is picked). */
+fun openDefaultAppsSettings(context: Context) {
+    val flags = Intent.FLAG_ACTIVITY_NEW_TASK
+    try {
+        context.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(flags))
+    } catch (e: ActivityNotFoundException) {
+        context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(flags))
+    }
+}
+
+@Composable
+actual fun rememberBackupFilePicker(onPicked: (String) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val currentOnPicked by rememberUpdatedState(onPicked)
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            currentOnPicked(uri.toString())
+        }
+    }
+    return { launcher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
+}

@@ -4,6 +4,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.ironveil.arksms.ionicons.Ionicons
 import com.ironveil.arksms.ionicons.CloudUpload
 import com.ironveil.arksms.ionicons.CloudUploadOutline
+import com.ironveil.arksms.ionicons.CloudDownload
+import com.ironveil.arksms.ionicons.CloudDownloadOutline
 import com.ironveil.arksms.ionicons.Home
 import com.ironveil.arksms.ionicons.HomeOutline
 import com.ironveil.arksms.ionicons.InformationCircle
@@ -23,6 +25,8 @@ enum class Destination(val label: String, val icon: ImageVector, val selectedIco
     HOME("Home", Ionicons.HomeOutline, Ionicons.Home),
     /** Opened from Home's Back up now card; not in the menu or toolbar. */
     BACKUP("Back up", Ionicons.CloudUploadOutline, Ionicons.CloudUpload),
+    /** Opened from Home's Restore card or a backup file; not in the menu or toolbar. */
+    RESTORE("Restore", Ionicons.CloudDownloadOutline, Ionicons.CloudDownload),
     ABOUT("About", Ionicons.InformationCircleOutline, Ionicons.InformationCircle),
     SETTINGS("Settings", Ionicons.SettingsOutline, Ionicons.Settings);
 

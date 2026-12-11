@@ -45,3 +45,21 @@ expect fun rememberBackupPermissionRequest(onResult: (granted: Boolean) -> Unit)
 
 /** A date and time in the phone's own format. */
 expect fun formatDateTime(millis: Long): String
+
+/**
+ * Whether Ark SMS is the phone's default texting app (checked again whenever the app comes
+ * back to the front), a way to ask Android to make it the default, and Android's Default apps
+ * settings, where Andy switches back to his usual texting app.
+ */
+class DefaultSmsAppState(
+    val isDefault: Boolean,
+    val request: (onResult: (granted: Boolean) -> Unit) -> Unit,
+    val openDefaultAppsSettings: () -> Unit
+)
+
+@Composable
+expect fun rememberDefaultSmsAppState(): DefaultSmsAppState
+
+/** Android's file picker for a backup zip saved anywhere; [onPicked] gets the file's address. */
+@Composable
+expect fun rememberBackupFilePicker(onPicked: (String) -> Unit): () -> Unit

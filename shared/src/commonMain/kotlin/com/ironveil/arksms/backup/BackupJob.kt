@@ -2,17 +2,31 @@ package com.ironveil.arksms.backup
 
 import kotlinx.coroutines.flow.StateFlow
 
-/** Items done so far out of [total] for one category. */
-data class CategoryProgress(val category: BackupCategory, val done: Int, val total: Int)
+enum class JobKind { BACKUP, RESTORE }
 
-/** Where a backup is. The progress screen draws whatever this says. */
+/**
+ * Items done so far out of [total] for one category. For a restore, [done] counts every item
+ * read from the file and [skipped] the ones already on the phone, so items added are
+ * `done - skipped`.
+ */
+data class CategoryProgress(
+    val category: BackupCategory,
+    val done: Int,
+    val total: Int,
+    val skipped: Int = 0
+) {
+    val added get() = done - skipped
+}
+
+/** Where a backup or restore is. The progress screen draws whatever this says. */
 sealed interface BackupJobState {
     data object Idle : BackupJobState
 
     data class Running(
         val fileName: String,
         val categories: List<CategoryProgress>,
-        val elapsedMillis: Long
+        val elapsedMillis: Long,
+        val kind: JobKind = JobKind.BACKUP
     ) : BackupJobState {
         val done get() = categories.sumOf { it.done }
         val total get() = categories.sumOf { it.total }
@@ -21,38 +35,48 @@ sealed interface BackupJobState {
         /** A rough guess from the pace so far, or null until there's enough to go on. */
         val millisLeft: Long?
             get() = if (done == 0 || elapsedMillis < 2_000) null
-            else elapsedMillis * (total - done) / done
+            else elapsedMillis * (total - done).coerceAtLeast(0) / done
     }
 
     data class Done(
         val fileName: String,
         val sizeBytes: Long,
         val categories: List<CategoryProgress>,
-        val tookMillis: Long
+        val tookMillis: Long,
+        val kind: JobKind = JobKind.BACKUP
     ) : BackupJobState
 
-    /** Cancelled by Andy: the half-written file was deleted. */
-    data object Cancelled : BackupJobState
+    /**
+     * Cancelled by Andy. A backup's half-written file was deleted; a restore keeps what it had
+     * added ([categories]), and restoring again adds the rest.
+     */
+    data class Cancelled(
+        val kind: JobKind = JobKind.BACKUP,
+        val categories: List<CategoryProgress> = emptyList()
+    ) : BackupJobState
 
-    data class Failed(val message: String) : BackupJobState
+    data class Failed(val message: String, val kind: JobKind = JobKind.BACKUP) : BackupJobState
 }
 
-/** Runs backups in the background (a foreground service on Android). */
+/** Runs backups and restores in the background (a foreground service on Android), one at a time. */
 interface BackupController {
     val state: StateFlow<BackupJobState>
-    /** Starts a backup into [folder] (the saved folder's address). Ignored if one is running. */
+    /** Starts a backup into [folder] (the saved folder's address). Ignored if a job is running. */
     fun start(folder: String, categories: Set<BackupCategory>)
+    /** Restores [file] (a backup file's address). Ignored if a job is running. */
+    fun startRestore(file: String, categories: Set<BackupCategory>)
     fun cancel()
     /** Back to [BackupJobState.Idle] after Andy has seen Done, Cancelled or Failed. */
     fun clearFinished()
 }
 
-/** A backup file found in the folder. [manifest] is null if the file couldn't be read. */
+/** A backup file. [manifest] is null if the file couldn't be read. [location] is its address. */
 data class BackupFileInfo(
     val name: String,
     val sizeBytes: Long,
     val lastModified: Long,
-    val manifest: BackupManifest?
+    val manifest: BackupManifest?,
+    val location: String = ""
 ) {
     /** When it was made: the manifest's date, or the file's own date. */
     val createdAt: Long get() = manifest?.createdAt?.takeIf { it > 0 } ?: lastModified
@@ -64,4 +88,6 @@ interface BackupFolderAccess {
     fun displayName(folder: String): String?
     /** The backup files in [folder], newest first. Slow: call off the main thread. */
     fun listBackups(folder: String): List<BackupFileInfo>
+    /** Details of one backup file (from the folder or picked elsewhere), or null. Slow. */
+    fun describe(file: String): BackupFileInfo?
 }

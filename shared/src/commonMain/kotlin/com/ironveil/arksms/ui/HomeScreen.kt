@@ -32,6 +32,9 @@ import com.ironveil.arksms.backup.BackupJobState
 import com.ironveil.arksms.backup.formatBytes
 import com.ironveil.arksms.backup.formatCount
 import com.ironveil.arksms.formatDateTime
+import com.ironveil.arksms.backup.JobKind
+import com.ironveil.arksms.rememberDefaultSmsAppState
+import com.ironveil.arksms.ionicons.AlertCircleOutline
 import com.ironveil.arksms.ionicons.ArchiveOutline
 import com.ironveil.arksms.ionicons.CloudDownloadOutline
 import com.ironveil.arksms.ionicons.CloudUploadOutline
@@ -43,7 +46,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Home: Back up now and Restore, then the backup folder, the last backup and the backup files
- * found in the folder (newest first). Restore comes in Phase 3.
+ * found in the folder (newest first), and a Switch back reminder while Ark SMS is still the
+ * default texting app after a restore.
  */
 @Composable
 fun HomeScreen(
@@ -51,8 +55,11 @@ fun HomeScreen(
     folderAccess: BackupFolderAccess,
     controller: BackupController,
     onBackUpNow: () -> Unit,
-    onPickFolder: () -> Unit
+    onPickFolder: () -> Unit,
+    /** Opens Restore, with a backup file already chosen or null to choose one. */
+    onRestore: (String?) -> Unit
 ) {
+    val sms = rememberDefaultSmsAppState()
     val job by controller.state.collectAsState()
     // Read the folder off the main thread; again whenever a backup finishes
     val finishedKey = job !is BackupJobState.Running
@@ -69,13 +76,27 @@ fun HomeScreen(
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Reminder after a restore (plan §4): shown every time until Andy has switched back
+        if (sms.isDefault && job !is BackupJobState.Running) {
+            ActionCard(
+                Ionicons.AlertCircleOutline, "Switch back to your texting app",
+                "Ark SMS is still your default texting app, so you can't send texts. Tap to pick your usual one.",
+                onClick = sms.openDefaultAppsSettings
+            )
+        }
         ActionCard(
             Ionicons.CloudUploadOutline, "Back up now",
             (job as? BackupJobState.Running)?.let { "Backing up… ${(it.fraction * 100).toInt()}%. Tap to watch." }
                 ?: "Texts for now. Picture messages, call log, contacts and blocked numbers come in later versions.",
             onClick = onBackUpNow
         )
-        ActionCard(Ionicons.CloudDownloadOutline, "Restore", "Put a backup back on this phone. Coming in the next version.")
+        ActionCard(
+            Ionicons.CloudDownloadOutline, "Restore",
+            (job as? BackupJobState.Running)?.takeIf { it.kind == JobKind.RESTORE }
+                ?.let { "Restoring… ${(it.fraction * 100).toInt()}%. Tap to watch." }
+                ?: "Put a backup back on this phone. Only what's missing is added.",
+            onClick = { onRestore(null) }
+        )
 
         SectionTitle("Backups")
         ActionCard(
@@ -109,7 +130,12 @@ fun HomeScreen(
     opened?.let { file ->
         AlertDialog(
             onDismissRequest = { opened = null },
-            confirmButton = { TextButton(onClick = { opened = null }) { Text("OK") } },
+            confirmButton = {
+                if (file.manifest != null) {
+                    TextButton(onClick = { opened = null; onRestore(file.location) }) { Text("Restore") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { opened = null }) { Text("Close") } },
             title = { Text(file.name, style = MaterialTheme.typography.titleMedium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -124,24 +150,11 @@ fun HomeScreen(
                         }
                     }
                     Text("Size ${formatBytes(file.sizeBytes)}")
-                    Text(
-                        "Restoring from a backup comes in the next version.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
                 }
             }
         )
     }
 }
-
-/** `Dec 11, 2026, 3:40 PM · 1,234 texts · 210.5 KB` */
-private fun describe(file: BackupFileInfo): String = buildList {
-    add(formatDateTime(file.createdAt))
-    file.manifest?.counts?.get(BackupCategory.SMS.key)?.let { add("${formatCount(it)} texts") }
-    add(formatBytes(file.sizeBytes))
-}.joinToString(" · ")
 
 @Composable
 private fun ActionCard(icon: ImageVector, title: String, subtitle: String, onClick: (() -> Unit)? = null) {

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Where Android writes downloaded picture messages before Ark SMS saves them (then deletes the file) -->
+<paths>
+    <cache-path name="mms" path="mms/" />
+</paths>

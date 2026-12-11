@@ -34,6 +34,8 @@ private object NoBackups : com.ironveil.arksms.backup.BackupController, com.iron
         com.ironveil.arksms.backup.BackupJobState.Idle
     )
     override fun start(folder: String, categories: Set<com.ironveil.arksms.backup.BackupCategory>) {}
+    override fun startRestore(file: String, categories: Set<com.ironveil.arksms.backup.BackupCategory>) {}
+    override fun describe(file: String): com.ironveil.arksms.backup.BackupFileInfo? = null
     override fun cancel() {}
     override fun clearFinished() {}
     override fun displayName(folder: String): String? = null
@@ -53,3 +55,9 @@ actual fun rememberFolderPicker(onPicked: (String) -> Unit): () -> Unit = {}
 actual fun rememberBackupPermissionRequest(onResult: (granted: Boolean) -> Unit) = PermissionRequest(false) {}
 
 actual fun formatDateTime(millis: Long): String = millis.toString()
+
+@Composable
+actual fun rememberDefaultSmsAppState() = DefaultSmsAppState(false, { it(false) }, {})
+
+@Composable
+actual fun rememberBackupFilePicker(onPicked: (String) -> Unit): () -> Unit = {}

@@ -21,6 +21,7 @@ import com.ironveil.arksms.data.rememberSettingsState
 import com.ironveil.arksms.theme.AppTheme
 import com.ironveil.arksms.ui.AboutScreen
 import com.ironveil.arksms.ui.BackupScreen
+import com.ironveil.arksms.ui.RestoreScreen
 import com.ironveil.arksms.ui.AppSideMenu
 import com.ironveil.arksms.ui.Destination
 import com.ironveil.arksms.ui.FloatingBottomBar
@@ -45,6 +46,8 @@ fun App() {
         val folder = settingsState.settings.backupFolder
         // First backup: pick the folder, then go on to the backup screen
         var backupAfterPick by remember { mutableStateOf(false) }
+        // The backup file Restore opens with (null: choose one there)
+        var restoreFile by remember { mutableStateOf<String?>(null) }
         val pickFolder = rememberFolderPicker { picked ->
             settingsState.setBackupFolder(picked)
             if (backupAfterPick) destination = Destination.BACKUP
@@ -87,7 +90,15 @@ fun App() {
                                 if (folder == null) { backupAfterPick = true; pickFolder() }
                                 else destination = Destination.BACKUP
                             },
-                            onPickFolder = { backupAfterPick = false; pickFolder() }
+                            onPickFolder = { backupAfterPick = false; pickFolder() },
+                            onRestore = { restoreFile = it; destination = Destination.RESTORE }
+                        )
+                        Destination.RESTORE -> RestoreScreen(
+                            folder = folder,
+                            folderAccess = folderAccess,
+                            controller = backup,
+                            initialFile = restoreFile,
+                            onFinished = { destination = Destination.HOME }
                         )
                         Destination.BACKUP -> BackupScreen(
                             folder = folder,

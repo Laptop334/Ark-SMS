@@ -39,6 +39,7 @@ import com.ironveil.arksms.backup.BackupController
 import com.ironveil.arksms.backup.BackupFolderAccess
 import com.ironveil.arksms.backup.BackupJobState
 import com.ironveil.arksms.backup.CategoryProgress
+import com.ironveil.arksms.backup.JobKind
 import com.ironveil.arksms.backup.formatBytes
 import com.ironveil.arksms.backup.formatCount
 import com.ironveil.arksms.backup.formatDuration
@@ -79,14 +80,48 @@ fun BackupScreen(
     ) {
         when (val s = state) {
             BackupJobState.Idle -> Checklist(folder, folderAccess, controller, onPickFolder)
-            is BackupJobState.Running -> Progress(s, onCancel = controller::cancel)
-            is BackupJobState.Done -> DoneSummary(s, onFinished)
-            BackupJobState.Cancelled -> Outcome(
-                Ionicons.CloseCircleOutline, "Backup cancelled",
-                "The half-made file was deleted, so no broken backup is left behind.", onFinished
-            )
-            is BackupJobState.Failed -> Outcome(Ionicons.AlertCircleOutline, "Backup didn't finish", s.message, onFinished)
+            else -> JobStatus(s, onCancel = controller::cancel, onFinished = onFinished, onSwitchBack = null)
         }
+    }
+}
+
+/**
+ * The running job, or how it ended: used by both Back up and Restore. [onSwitchBack] (shown
+ * after a restore while Ark SMS is still the default texting app) opens Default apps settings.
+ */
+@Composable
+internal fun JobStatus(
+    s: BackupJobState,
+    onCancel: () -> Unit,
+    onFinished: () -> Unit,
+    onSwitchBack: (() -> Unit)?
+) {
+    val restore = when (s) {
+        is BackupJobState.Running -> s.kind == JobKind.RESTORE
+        is BackupJobState.Done -> s.kind == JobKind.RESTORE
+        is BackupJobState.Cancelled -> s.kind == JobKind.RESTORE
+        is BackupJobState.Failed -> s.kind == JobKind.RESTORE
+        BackupJobState.Idle -> false
+    }
+    when (s) {
+        BackupJobState.Idle -> {}
+        is BackupJobState.Running -> Progress(s, onCancel)
+        is BackupJobState.Done -> DoneSummary(s, onFinished, onSwitchBack)
+        is BackupJobState.Cancelled -> if (restore) {
+            val added = s.categories.sumOf { it.added }
+            Outcome(
+                Ionicons.CloseCircleOutline, "Restore cancelled",
+                "Ark SMS added ${formatCount(added)} texts before you cancelled. Nothing else on the phone was changed. Restoring the same file again adds the rest.",
+                onFinished, onSwitchBack
+            )
+        } else Outcome(
+            Ionicons.CloseCircleOutline, "Backup cancelled",
+            "The half-made file was deleted, so no broken backup is left behind.", onFinished, null
+        )
+        is BackupJobState.Failed -> Outcome(
+            Ionicons.AlertCircleOutline, if (restore) "Restore didn't finish" else "Backup didn't finish",
+            s.message, onFinished, onSwitchBack
+        )
     }
 }
 
@@ -197,12 +232,12 @@ private fun Progress(s: BackupJobState.Running, onCancel: () -> Unit) {
             )
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("${(s.fraction * 100).toInt()}%", style = MaterialTheme.typography.displayMedium)
-                Text("backed up", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (s.kind == JobKind.RESTORE) "restored" else "backed up", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 
-    s.categories.forEach { CategoryBar(it) }
+    s.categories.forEach { CategoryBar(it, showSkipped = s.kind == JobKind.RESTORE) }
 
     Text(
         buildString {
@@ -224,7 +259,8 @@ private fun Progress(s: BackupJobState.Running, onCancel: () -> Unit) {
         Text("Cancel", modifier = Modifier.padding(start = 8.dp))
     }
     Text(
-        "You can leave Ark SMS; the backup keeps going. Cancel deletes the half-made file.",
+        if (s.kind == JobKind.RESTORE) "You can leave Ark SMS; the restore keeps going. Cancel stops it; texts already added stay."
+        else "You can leave Ark SMS; the backup keeps going. Cancel deletes the half-made file.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
@@ -233,7 +269,7 @@ private fun Progress(s: BackupJobState.Running, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun CategoryBar(p: CategoryProgress) {
+private fun CategoryBar(p: CategoryProgress, showSkipped: Boolean) {
     AppCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(p.category.label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -249,30 +285,72 @@ private fun CategoryBar(p: CategoryProgress) {
             trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
             strokeCap = StrokeCap.Round
         )
+        if (showSkipped && p.skipped > 0) {
+            Text(
+                "${formatCount(p.skipped)} already on the phone (skipped)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+        }
     }
 }
 
 @Composable
-private fun DoneSummary(s: BackupJobState.Done, onFinished: () -> Unit) {
-    Heading(Ionicons.CheckmarkCircle, "Backup done")
-    AppCard {
-        s.categories.forEach { SummaryRow(it.category.label, formatCount(it.done)) }
-        SummaryRow("File", s.fileName)
-        SummaryRow("Size", formatBytes(s.sizeBytes))
-        SummaryRow("Time taken", formatDuration(s.tookMillis))
+private fun DoneSummary(s: BackupJobState.Done, onFinished: () -> Unit, onSwitchBack: (() -> Unit)?) {
+    if (s.kind == JobKind.RESTORE) {
+        Heading(Ionicons.CheckmarkCircle, "Restore done")
+        AppCard {
+            s.categories.forEach {
+                SummaryRow("${it.category.label} added", formatCount(it.added))
+                SummaryRow("Already on the phone", formatCount(it.skipped))
+            }
+            SummaryRow("From", s.fileName)
+            SummaryRow("Time taken", formatDuration(s.tookMillis))
+        }
+        SwitchBackOrDone(onFinished, onSwitchBack)
+    } else {
+        Heading(Ionicons.CheckmarkCircle, "Backup done")
+        AppCard {
+            s.categories.forEach { SummaryRow(it.category.label, formatCount(it.done)) }
+            SummaryRow("File", s.fileName)
+            SummaryRow("Size", formatBytes(s.sizeBytes))
+            SummaryRow("Time taken", formatDuration(s.tookMillis))
+        }
+        BigButton("Done", null, onClick = onFinished)
     }
-    BigButton("Done", null, onClick = onFinished)
 }
 
 @Composable
-private fun Outcome(icon: ImageVector, title: String, message: String, onFinished: () -> Unit) {
+private fun Outcome(icon: ImageVector, title: String, message: String, onFinished: () -> Unit, onSwitchBack: (() -> Unit)?) {
     Heading(icon, title)
     AppCard { Text(message) }
-    BigButton("OK", null, onClick = onFinished)
+    SwitchBackOrDone(onFinished, onSwitchBack)
+}
+
+/** After a restore: Switch back while Ark SMS is still the default texting app, then Done. */
+@Composable
+private fun SwitchBackOrDone(onFinished: () -> Unit, onSwitchBack: (() -> Unit)?) {
+    if (onSwitchBack == null) {
+        BigButton("Done", null, onClick = onFinished)
+        return
+    }
+    Text(
+        "Ark SMS is still your default texting app. Switch back to your usual one so you can send texts again.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 4.dp)
+    )
+    BigButton("Switch back", null, onClick = onSwitchBack)
+    OutlinedButton(
+        onClick = onFinished,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().height(52.dp)
+    ) { Text("Done") }
 }
 
 @Composable
-private fun Heading(icon: ImageVector, title: String) {
+internal fun Heading(icon: ImageVector, title: String) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -301,7 +379,7 @@ internal fun SectionTitle(text: String) {
 }
 
 @Composable
-private fun BigButton(text: String, icon: ImageVector?, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun BigButton(text: String, icon: ImageVector?, enabled: Boolean = true, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         enabled = enabled,

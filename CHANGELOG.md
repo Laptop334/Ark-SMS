@@ -3,6 +3,19 @@
 Every version of the app, newest first. The version number is set in `version.properties`.
 Ark SMS has no database; settings only.
 
+## 0.1.2 (build 3), 2026-12-11
+Phase 3 (plan: `claude/docs/future_projects/ark_sms-plan.md`).
+- Restore texts: pick a backup (from the folder or anywhere), see what's in it, then Ark SMS
+  asks to be the default texting app and adds only the texts that aren't on the phone
+  (same number, time to the second, type and body). Restoring the same file twice adds nothing.
+- Texts that were waiting to send come back as failed, so nothing is ever sent.
+- While Ark SMS is the default texting app, incoming texts and picture messages are saved to
+  the phone's messages with a notification. Picture messages are downloaded through Android.
+- Ark SMS never sends a text: the "send" parts Android requires only say so.
+- Switch back button after a restore, and a reminder on Home until you have.
+- New permissions: receive texts, picture messages and WAP push, send texts (required for the
+  default texting app role; never used).
+
 ## 0.1.1 (build 2), 2026-12-11
 Phase 2 (plan: `claude/docs/future_projects/ark_sms-plan.md`).
 - Back up texts: pick a backup folder once (Android's folder picker), tick what to include

@@ -5,7 +5,8 @@ import com.ironveil.arksms.backup.BackupManifest
 import com.ironveil.arksms.backup.BackupRunner
 import com.ironveil.arksms.backup.SmsMatching
 import com.ironveil.arksms.backup.SmsRecord
-import com.ironveil.arksms.backup.SmsRestorer
+import com.ironveil.arksms.backup.Restorer
+import com.ironveil.arksms.backup.smsRestorer
 import com.ironveil.arksms.backup.readBackupTexts
 import java.io.ByteArrayOutputStream
 import kotlin.test.Test
@@ -25,15 +26,15 @@ class SmsRestorerTest {
     }
 
     private fun restore(store: FakeStore, from: List<SmsRecord>, stop: () -> String? = { null }) =
-        SmsRestorer(store.keys(), insert = { store.texts += it }, stopReason = stop, batchSize = 10)
-            .run(from.iterator()) { _, _ -> }
+        smsRestorer(store.keys(), insert = { store.texts += it }, stopReason = stop, batchSize = 10)
+            .run(from.iterator()) { _, _, _ -> }
 
     @Test
     fun addsOnlyWhatIsMissing() {
         val backup = texts(50)
         val store = FakeStore().apply { texts += backup.take(30).map { SmsMatching.forRestore(it) } }
         val result = restore(store, backup)
-        assertEquals(SmsRestorer.Result.Completed(read = 50, skipped = 30), result)
+        assertEquals(Restorer.Result.Completed(read = 50, skipped = 30), result)
         assertEquals(20, result.added)
         assertEquals(50, store.texts.size)
     }
@@ -77,7 +78,7 @@ class SmsRestorerTest {
         val store = FakeStore()
         var calls = 0
         val result = restore(store, texts(35), stop = { if (++calls > 3) "not default" else null })
-        assertIs<SmsRestorer.Result.Stopped>(result)
+        assertIs<Restorer.Result.Stopped>(result)
         assertEquals(store.texts.size, result.added)
         assertTrue(store.texts.size < 35)
     }
@@ -96,12 +97,12 @@ class SmsRestorerTest {
         val bytes = javaClass.getResourceAsStream("/backups/format1_sample.zip")!!.use { it.readBytes() }
         val store = FakeStore()
         val result = readBackupTexts(bytes.inputStream()) { texts ->
-            SmsRestorer(store.keys(), { store.texts += it }, { null }).run(texts) { _, _ -> }
+            smsRestorer(store.keys(), { store.texts += it }, { null }).run(texts) { _, _, _ -> }
         }
         assertEquals(3, result.added)
         assertEquals("Thanks!\nSee you soon", store.texts[1].body)
         val again = readBackupTexts(bytes.inputStream()) { texts ->
-            SmsRestorer(store.keys(), { store.texts += it }, { null }).run(texts) { _, _ -> }
+            smsRestorer(store.keys(), { store.texts += it }, { null }).run(texts) { _, _, _ -> }
         }
         assertEquals(0, again.added)
     }

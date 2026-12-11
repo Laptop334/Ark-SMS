@@ -13,6 +13,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
+import com.ironveil.arksms.backup.BackupCategory
 import com.ironveil.arksms.backup.AndroidBackupController
 import com.ironveil.arksms.backup.BackupController
 import com.ironveil.arksms.backup.BackupFileInfo
@@ -150,22 +151,33 @@ actual fun rememberFolderPicker(onPicked: (String) -> Unit): () -> Unit {
 }
 
 @Composable
-actual fun rememberBackupPermissionRequest(onResult: (granted: Boolean) -> Unit): PermissionRequest {
+actual fun rememberBackupPermissionRequest(restore: Boolean, onResult: (granted: Boolean) -> Unit): PermissionRequest {
     val context = LocalContext.current
     val currentOnResult by rememberUpdatedState(onResult)
     fun has(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
-    val wanted = buildList {
-        add(Manifest.permission.READ_SMS)
-        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+    fun needed(categories: Set<BackupCategory>) = buildList {
+        if (BackupCategory.SMS in categories && !restore) add(Manifest.permission.READ_SMS)
+        if (BackupCategory.CALLS in categories) {
+            add(Manifest.permission.READ_CALL_LOG)
+            if (restore) add(Manifest.permission.WRITE_CALL_LOG)
+        }
     }
-    var granted by remember { mutableStateOf(has(Manifest.permission.READ_SMS)) }
+    // Bumped after Android answers, so screens showing `granted` look again
+    var answered by remember { mutableStateOf(0) }
+    var asked by remember { mutableStateOf(emptySet<BackupCategory>()) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        granted = has(Manifest.permission.READ_SMS)
-        currentOnResult(granted)
+        answered++
+        currentOnResult(needed(asked).all { has(it) })
     }
-    return PermissionRequest(granted) {
-        if (wanted.all { has(it) }) currentOnResult(true) else launcher.launch(wanted.toTypedArray())
-    }
+    return PermissionRequest(
+        granted = { categories -> answered.let { _ -> needed(categories).all { has(it) } } },
+        request = { categories ->
+            val wanted = needed(categories) +
+                if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
+            asked = categories
+            if (wanted.all { has(it) }) currentOnResult(true) else launcher.launch(wanted.toTypedArray())
+        }
+    )
 }
 
 actual fun formatDateTime(millis: Long): String =

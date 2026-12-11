@@ -6,16 +6,17 @@ enum class JobKind { BACKUP, RESTORE }
 
 /**
  * Items done so far out of [total] for one category. For a restore, [done] counts every item
- * read from the file and [skipped] the ones already on the phone, so items added are
- * `done - skipped`.
+ * read from the file, [skipped] the ones already on the phone and [notAllowed] the ones Android
+ * doesn't let Ark SMS add (voicemail entries), so items added are `done - skipped - notAllowed`.
  */
 data class CategoryProgress(
     val category: BackupCategory,
     val done: Int,
     val total: Int,
-    val skipped: Int = 0
+    val skipped: Int = 0,
+    val notAllowed: Int = 0
 ) {
-    val added get() = done - skipped
+    val added get() = done - skipped - notAllowed
 }
 
 /** Where a backup or restore is. The progress screen draws whatever this says. */

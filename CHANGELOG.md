@@ -3,6 +3,16 @@
 Every version of the app, newest first. The version number is set in `version.properties`.
 Ark SMS has no database; settings only.
 
+## 0.1.3 (build 4) - 2026-12-11
+
+- Back up the call log: number, time, length, type (incoming, outgoing, missed, rejected,
+  blocked…) and the other details Android keeps, into `calls.jsonl` in the backup.
+- Restore the call log: only calls that aren't on the phone yet are added, marked as seen so
+  no old missed-call alerts appear. Voicemail entries are skipped (Android allows only the
+  voicemail app to add them).
+- Restoring only the call log doesn't need Ark SMS to be the default texting app.
+- Progress and done screens show texts and calls separately.
+
 ## 0.1.2 (build 3), 2026-12-11
 Phase 3 (plan: `claude/docs/future_projects/ark_sms-plan.md`).
 - Restore texts: pick a backup (from the folder or anywhere), see what's in it, then Ark SMS

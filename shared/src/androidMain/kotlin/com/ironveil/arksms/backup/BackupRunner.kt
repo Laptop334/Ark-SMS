@@ -20,15 +20,26 @@ class BackupRunner(
     private val isCancelled: () -> Boolean
 ) {
     sealed interface Result {
-        data class Completed(val smsCount: Int) : Result
+        data class Completed(val smsCount: Int, val callCount: Int = 0) : Result
         data object Cancelled : Result
     }
 
+    /** Texts only (the Phase 2 shape, kept for the tests). */
+    fun run(manifest: BackupManifest, sms: Iterator<SmsRecord>, onProgress: (Int) -> Unit): Result =
+        run(manifest, sms, null) { _, done -> onProgress(done) }
+
     /**
      * [manifest] goes in first (so reading a file's details is quick), then every text from
-     * [sms]. [onProgress] gets the number of texts written so far after each one.
+     * [sms] into `sms.jsonl` and every call from [calls] into `calls.jsonl`. A null source means
+     * that category wasn't ticked: its file is left out. [onProgress] gets the category and the
+     * number of its items written so far after each one.
      */
-    fun run(manifest: BackupManifest, sms: Iterator<SmsRecord>, onProgress: (Int) -> Unit): Result {
+    fun run(
+        manifest: BackupManifest,
+        sms: Iterator<SmsRecord>?,
+        calls: Iterator<CallRecord>?,
+        onProgress: (BackupCategory, Int) -> Unit
+    ): Result {
         var finished = false
         try {
             ZipOutputStream(BufferedOutputStream(openOutput(), 64 * 1024)).use { zip ->
@@ -39,21 +50,31 @@ class BackupRunner(
                 writer.flush()
                 zip.closeEntry()
 
-                zip.putNextEntry(ZipEntry(BackupFormat.SMS_ENTRY))
-                var done = 0
-                while (sms.hasNext()) {
-                    if (isCancelled()) return Result.Cancelled
-                    writer.write(BackupFormat.encodeSms(sms.next()))
-                    writer.write("\n")
-                    done++
-                    onProgress(done)
+                /** Writes one `.jsonl` entry; null if cancelled part-way. */
+                fun <T> section(entry: String, items: Iterator<T>?, category: BackupCategory, encode: (T) -> String): Int? {
+                    if (items == null) return 0
+                    zip.putNextEntry(ZipEntry(entry))
+                    var done = 0
+                    while (items.hasNext()) {
+                        if (isCancelled()) return null
+                        writer.write(encode(items.next()))
+                        writer.write("\n")
+                        done++
+                        onProgress(category, done)
+                    }
+                    writer.flush()
+                    zip.closeEntry()
+                    return done
                 }
-                writer.flush()
-                zip.closeEntry()
+
+                val smsDone = section(BackupFormat.SMS_ENTRY, sms, BackupCategory.SMS, BackupFormat::encodeSms)
+                    ?: return Result.Cancelled
+                val callsDone = section(BackupFormat.CALLS_ENTRY, calls, BackupCategory.CALLS, BackupFormat::encodeCall)
+                    ?: return Result.Cancelled
 
                 if (isCancelled()) return Result.Cancelled
                 finished = true
-                return Result.Completed(done)
+                return Result.Completed(smsDone, callsDone)
             }
         } finally {
             // Runs after the zip is closed: delete what was written unless it's complete

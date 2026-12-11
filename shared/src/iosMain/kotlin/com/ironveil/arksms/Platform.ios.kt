@@ -52,7 +52,8 @@ actual fun rememberBackupFolderAccess(): com.ironveil.arksms.backup.BackupFolder
 actual fun rememberFolderPicker(onPicked: (String) -> Unit): () -> Unit = {}
 
 @Composable
-actual fun rememberBackupPermissionRequest(onResult: (granted: Boolean) -> Unit) = PermissionRequest(false) {}
+actual fun rememberBackupPermissionRequest(restore: Boolean, onResult: (granted: Boolean) -> Unit) =
+    PermissionRequest({ false }, {})
 
 actual fun formatDateTime(millis: Long): String = millis.toString()
 

@@ -2,6 +2,7 @@ package com.ironveil.arksms
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
+import com.ironveil.arksms.backup.BackupCategory
 import com.ironveil.arksms.backup.BackupController
 import com.ironveil.arksms.backup.BackupFolderAccess
 import com.ironveil.arksms.data.KeyValueStore
@@ -37,11 +38,22 @@ expect fun rememberBackupFolderAccess(): BackupFolderAccess
 @Composable
 expect fun rememberFolderPicker(onPicked: (String) -> Unit): () -> Unit
 
-/** Whether Ark SMS may read texts, and a way to ask (also asks for notifications). */
-class PermissionRequest(val granted: Boolean, val request: () -> Unit)
+/**
+ * Whether Ark SMS has the permissions a backup or restore of some categories needs, and a way
+ * to ask for them (also asks for notifications, which are optional).
+ */
+class PermissionRequest(
+    val granted: (Set<BackupCategory>) -> Boolean,
+    val request: (Set<BackupCategory>) -> Unit
+)
 
+/**
+ * Backup needs read access (texts, call log); restore needs to write the call log (texts are
+ * written through the default texting app role instead). [onResult] gets whether everything
+ * needed was granted.
+ */
 @Composable
-expect fun rememberBackupPermissionRequest(onResult: (granted: Boolean) -> Unit): PermissionRequest
+expect fun rememberBackupPermissionRequest(restore: Boolean, onResult: (granted: Boolean) -> Unit): PermissionRequest
 
 /** A date and time in the phone's own format. */
 expect fun formatDateTime(millis: Long): String

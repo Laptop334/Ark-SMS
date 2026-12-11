@@ -26,7 +26,7 @@ object SmsMatching {
     }
 
     fun key(address: String?, dateMillis: Long?, type: Int?, body: String?): Long =
-        fnv1a64("${normalizeAddress(address)}\u0001${(dateMillis ?: 0) / 1000}\u0001${type ?: 0}\u0001${body ?: ""}")
+        hash("${normalizeAddress(address)}\u0001${(dateMillis ?: 0) / 1000}\u0001${type ?: 0}\u0001${body ?: ""}")
 
     fun key(r: SmsRecord): Long = key(r.address, r.date, r.type, r.body)
 
@@ -65,7 +65,8 @@ object SmsMatching {
         r.replyPathPresent?.let { put("reply_path_present", it) }
     }
 
-    private fun fnv1a64(s: String): Long {
+    /** FNV-1a, 64 bits: small, fast and the same on every phone. */
+    internal fun hash(s: String): Long {
         var h = -0x340d631b7bdddcdbL // 0xcbf29ce484222325
         for (b in s.encodeToByteArray()) {
             h = h xor (b.toLong() and 0xff)

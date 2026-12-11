@@ -1,5 +1,7 @@
 package com.ironveil.arksms.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -68,15 +70,24 @@ fun RestoreScreen(
     var chosen by rememberSaveable { mutableStateOf(initialFile) }
     var explaining by rememberSaveable { mutableStateOf(false) }
     var refused by rememberSaveable { mutableStateOf(false) }
+    var callsDenied by rememberSaveable { mutableStateOf(false) }
+    /** Keys of the ticked categories; null until the file's details are read. */
+    var ticked by rememberSaveable(chosen) { mutableStateOf<List<String>?>(null) }
     val pickFile = rememberBackupFilePicker { chosen = it; explaining = false }
+    val selected = BackupCategory.entries.filter { ticked?.contains(it.key) == true }.toSet()
 
     fun startRestore() {
-        chosen?.let { controller.startRestore(it, setOf(BackupCategory.SMS)) }
+        chosen?.let { controller.startRestore(it, selected) }
         explaining = false
     }
-    val permission = rememberBackupPermissionRequest { _ ->
-        // Reading texts is granted with the default-app role anyway; notifications are optional
-        if (sms.isDefault) startRestore() else explaining = true
+    val permission = rememberBackupPermissionRequest(restore = true) { granted ->
+        // Texts need the default-app role (next step), calls need call-log access; notifications are optional
+        callsDenied = !granted
+        when {
+            !granted -> {}
+            BackupCategory.SMS in selected && !sms.isDefault -> explaining = true
+            else -> startRestore()
+        }
     }
 
     Column(
@@ -104,7 +115,14 @@ fun RestoreScreen(
                 onOpenSettings = sms.openDefaultAppsSettings,
                 onBack = { explaining = false }
             )
-            else -> FileDetails(file, folderAccess, onOtherFile = { chosen = null }, onContinue = permission.request)
+            else -> FileDetails(
+                file, folderAccess,
+                ticked = ticked,
+                onTicked = { ticked = it; callsDenied = false },
+                callsDenied = callsDenied,
+                onOtherFile = { chosen = null },
+                onContinue = { permission.request(selected) }
+            )
         }
     }
 }
@@ -139,6 +157,9 @@ private fun FileChoice(
 private fun FileDetails(
     file: String,
     folderAccess: BackupFolderAccess,
+    ticked: List<String>?,
+    onTicked: (List<String>) -> Unit,
+    callsDenied: Boolean,
     onOtherFile: () -> Unit,
     onContinue: () -> Unit
 ) {
@@ -171,14 +192,24 @@ private fun FileDetails(
     }
 
     if (m != null) {
+        // Everything Ark SMS can restore from this file starts ticked
+        val restorable = BackupCategory.entries.filter { it.availableNow && (m.counts[it.key] ?: 0) > 0 }.map { it.key }
+        LaunchedEffect(m) { if (ticked == null) onTicked(restorable) }
+        val on = ticked ?: restorable
         SectionTitle("What to restore")
         AppCard {
             BackupCategory.entries.forEach { c ->
                 val count = m.counts[c.key]
-                val can = c.availableNow && count != null
-                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val can = c.key in restorable
+                val isOn = can && c.key in on
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .then(if (can) Modifier.clickable { onTicked(if (isOn) on - c.key else on + c.key) } else Modifier)
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
-                        if (can) Ionicons.Checkbox else Ionicons.SquareOutline,
+                        if (isOn) Ionicons.Checkbox else Ionicons.SquareOutline,
                         null,
                         tint = if (can) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                         modifier = Modifier.size(24.dp)
@@ -188,7 +219,7 @@ private fun FileDetails(
                         Text(
                             when {
                                 !c.availableNow -> "Coming in a later version"
-                                count == null -> "Not in this backup"
+                                count == null || count == 0 -> "Not in this backup"
                                 else -> "${formatCount(count)} in this backup"
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -199,12 +230,24 @@ private fun FileDetails(
             }
         }
         Text(
-            "Only what's missing is added. Texts already on the phone are skipped, and nothing on the phone is changed or deleted.",
+            buildString {
+                append("Only what's missing is added. Items already on the phone are skipped, and nothing on the phone is changed or deleted.")
+                if (BackupCategory.CALLS.key in on) append(" Ark SMS will ask to read and add to your call log.")
+                if (BackupCategory.SMS.key in on) append(" For texts, Ark SMS is your texting app for a moment (next screen).")
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
-        BigButton("Continue", Ionicons.CloudDownloadOutline, enabled = (m.counts[BackupCategory.SMS.key] ?: 0) > 0, onClick = onContinue)
+        if (callsDenied) {
+            Text(
+                "Ark SMS can't restore calls without permission to read and add to your call log. If Android doesn't ask again, allow it in Settings › Apps › Ark SMS › Permissions, or untick Call log.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+        BigButton("Continue", Ionicons.CloudDownloadOutline, enabled = on.isNotEmpty(), onClick = onContinue)
     }
     OutlinedButton(
         onClick = onOtherFile,
@@ -260,5 +303,6 @@ private fun RowCard(icon: ImageVector, title: String, subtitle: String, onClick:
 internal fun describe(file: BackupFileInfo): String = buildList {
     add(formatDateTime(file.createdAt))
     file.manifest?.counts?.get(BackupCategory.SMS.key)?.let { add("${formatCount(it)} texts") }
+    file.manifest?.counts?.get(BackupCategory.CALLS.key)?.let { add("${formatCount(it)} calls") }
     add(formatBytes(file.sizeBytes))
 }.joinToString(" · ")

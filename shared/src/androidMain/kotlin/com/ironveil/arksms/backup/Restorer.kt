@@ -1,0 +1,129 @@
+package com.ironveil.arksms.backup
+
+import java.io.InputStream
+import java.util.zip.ZipInputStream
+
+/**
+ * Adds the items from a backup that aren't on the phone yet ("skip what's there"): texts or
+ * calls. Plain Java, no Android classes, so the unit tests run it against a fake store.
+ *
+ * Never deletes or edits anything: the only thing it does to the phone is [insert].
+ *
+ * @param existingKeys [key]s of every item already on the phone. Items added here are added to
+ *   it too, so the same item twice in one file is written once.
+ * @param prepare turns a backed-up item into what is written back, or null if Android won't let
+ *   Ark SMS add it (counted as not allowed).
+ * @param insert writes a batch of prepared items.
+ * @param stopReason checked between batches: non-null stops the restore (Cancel, or Ark SMS is
+ *   no longer the default texting app).
+ */
+class Restorer<T>(
+    private val existingKeys: MutableSet<Long>,
+    private val key: (T) -> Long,
+    private val prepare: (T) -> T?,
+    private val insert: (List<T>) -> Unit,
+    private val stopReason: () -> String?,
+    private val batchSize: Int = 100
+) {
+    sealed interface Result {
+        val read: Int
+        val skipped: Int
+        val notAllowed: Int
+        val added get() = read - skipped - notAllowed
+
+        data class Completed(
+            override val read: Int,
+            override val skipped: Int,
+            override val notAllowed: Int = 0
+        ) : Result
+
+        data class Stopped(
+            val reason: String,
+            override val read: Int,
+            override val skipped: Int,
+            override val notAllowed: Int = 0
+        ) : Result
+    }
+
+    /** [onProgress] gets (items read, items skipped, items not allowed) after each one. */
+    fun run(items: Iterator<T>, onProgress: (Int, Int, Int) -> Unit): Result {
+        var read = 0
+        var skipped = 0
+        var notAllowed = 0
+        val batch = ArrayList<T>(batchSize)
+
+        fun flush(): String? {
+            stopReason()?.let { return it }
+            if (batch.isNotEmpty()) {
+                insert(batch.toList())
+                batch.clear()
+            }
+            return null
+        }
+
+        stopReason()?.let { return Result.Stopped(it, 0, 0) }
+        while (items.hasNext()) {
+            val item = prepare(items.next())
+            when {
+                item == null -> notAllowed++
+                !existingKeys.add(key(item)) -> skipped++
+                else -> batch += item
+            }
+            read++
+            if (batch.size >= batchSize) {
+                // Items counted as read but not written yet: report them as not done
+                flush()?.let { return Result.Stopped(it, read - batch.size, skipped, notAllowed) }
+            }
+            onProgress(read, skipped, notAllowed)
+        }
+        val pending = batch.size
+        flush()?.let { return Result.Stopped(it, read - pending, skipped, notAllowed) }
+        return Result.Completed(read, skipped, notAllowed)
+    }
+}
+
+/** A [Restorer] for texts: outbox and queued texts come back as failed ([SmsMatching.forRestore]). */
+fun smsRestorer(
+    existingKeys: MutableSet<Long>,
+    insert: (List<SmsRecord>) -> Unit,
+    stopReason: () -> String?,
+    batchSize: Int = 100
+) = Restorer(existingKeys, SmsMatching::key, SmsMatching::forRestore, insert, stopReason, batchSize)
+
+/** A [Restorer] for calls: voicemail entries are not allowed, the rest come back as seen. */
+fun callRestorer(
+    existingKeys: MutableSet<Long>,
+    insert: (List<CallRecord>) -> Unit,
+    stopReason: () -> String?,
+    batchSize: Int = 100
+) = Restorer(existingKeys, CallMatching::key, CallMatching::forRestore, insert, stopReason, batchSize)
+
+/**
+ * Streams one `.jsonl` file out of a backup zip, a line at a time, and hands the items to
+ * [block] (an empty iterator if the file doesn't have that entry, e.g. an older backup without
+ * calls). Blank lines are ignored.
+ */
+fun <R, T> readBackupEntry(
+    input: InputStream,
+    entryName: String,
+    decode: (String) -> R,
+    block: (Iterator<R>) -> T
+): T = ZipInputStream(input.buffered()).use { zip ->
+    var entry = zip.nextEntry
+    while (entry != null && entry.name != entryName) entry = zip.nextEntry
+    if (entry == null) return@use block(emptyList<R>().iterator())
+    val reader = zip.bufferedReader(Charsets.UTF_8)
+    val items = generateSequence { reader.readLine() }
+        .filter { it.isNotBlank() }
+        .map(decode)
+        .iterator()
+    block(items)
+}
+
+/** The texts (`sms.jsonl`) of a backup zip, streamed. */
+fun <T> readBackupTexts(input: InputStream, block: (Iterator<SmsRecord>) -> T): T =
+    readBackupEntry(input, BackupFormat.SMS_ENTRY, BackupFormat::decodeSms, block)
+
+/** The calls (`calls.jsonl`) of a backup zip, streamed. Older backups have none. */
+fun <T> readBackupCalls(input: InputStream, block: (Iterator<CallRecord>) -> T): T =
+    readBackupEntry(input, BackupFormat.CALLS_ENTRY, BackupFormat::decodeCall, block)

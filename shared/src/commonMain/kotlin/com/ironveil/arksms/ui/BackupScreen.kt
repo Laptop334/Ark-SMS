@@ -108,10 +108,12 @@ internal fun JobStatus(
         is BackupJobState.Running -> Progress(s, onCancel)
         is BackupJobState.Done -> DoneSummary(s, onFinished, onSwitchBack)
         is BackupJobState.Cancelled -> if (restore) {
-            val added = s.categories.sumOf { it.added }
+            val added = s.categories.filter { it.done > 0 }
+                .joinToString(" and ") { "${formatCount(it.added)} ${it.category.items}" }
+                .ifEmpty { "nothing" }
             Outcome(
                 Ionicons.CloseCircleOutline, "Restore cancelled",
-                "Ark SMS added ${formatCount(added)} texts before you cancelled. Nothing else on the phone was changed. Restoring the same file again adds the rest.",
+                "Ark SMS added $added before you cancelled. Nothing else on the phone was changed. Restoring the same file again adds the rest.",
                 onFinished, onSwitchBack
             )
         } else Outcome(
@@ -132,16 +134,15 @@ private fun Checklist(
     controller: BackupController,
     onPickFolder: () -> Unit
 ) {
-    var ticked by rememberSaveable { mutableStateOf(setOf(BackupCategory.SMS.key)) }
+    var ticked by rememberSaveable { mutableStateOf(BackupCategory.entries.filter { it.availableNow }.map { it.key }.toSet()) }
     var denied by rememberSaveable { mutableStateOf(false) }
     val folderName by produceState<String?>(null, folder) {
         value = folder?.let { withContext(Dispatchers.Default) { folderAccess.displayName(it) } }
     }
-    val permission = rememberBackupPermissionRequest { granted ->
+    val chosen = BackupCategory.entries.filter { it.availableNow && it.key in ticked }.toSet()
+    val permission = rememberBackupPermissionRequest(restore = false) { granted ->
         denied = !granted
-        if (granted && folder != null) {
-            controller.start(folder, BackupCategory.entries.filter { it.key in ticked }.toSet())
-        }
+        if (granted && folder != null) controller.start(folder, chosen)
     }
 
     SectionTitle("What to back up")
@@ -198,10 +199,11 @@ private fun Checklist(
         }
     }
 
-    if (!permission.granted) {
+    if (chosen.isNotEmpty() && !permission.granted(chosen)) {
+        val what = chosen.joinToString(" and ") { if (it == BackupCategory.CALLS) "call log" else it.items }
         Text(
-            if (denied) "Ark SMS can't back up texts without permission to read them. If Android doesn't ask again, allow it in Settings › Apps › Ark SMS › Permissions."
-            else "Ark SMS will ask to read your texts. It only reads them: nothing on the phone is changed. It also asks to show a progress notification.",
+            if (denied) "Ark SMS can't back up without permission to read your $what. If Android doesn't ask again, allow it in Settings › Apps › Ark SMS › Permissions."
+            else "Ark SMS will ask to read your $what. It only reads: nothing on the phone is changed. It also asks to show a progress notification.",
             style = MaterialTheme.typography.bodySmall,
             color = if (denied) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp)
@@ -211,8 +213,8 @@ private fun Checklist(
     BigButton(
         "Start",
         Ionicons.CloudUploadOutline,
-        enabled = ticked.isNotEmpty() && folderName != null,
-        onClick = permission.request
+        enabled = chosen.isNotEmpty() && folderName != null,
+        onClick = { permission.request(chosen) }
     )
 }
 
@@ -259,7 +261,7 @@ private fun Progress(s: BackupJobState.Running, onCancel: () -> Unit) {
         Text("Cancel", modifier = Modifier.padding(start = 8.dp))
     }
     Text(
-        if (s.kind == JobKind.RESTORE) "You can leave Ark SMS; the restore keeps going. Cancel stops it; texts already added stay."
+        if (s.kind == JobKind.RESTORE) "You can leave Ark SMS; the restore keeps going. Cancel stops it; what was already added stays."
         else "You can leave Ark SMS; the backup keeps going. Cancel deletes the half-made file.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -293,6 +295,14 @@ private fun CategoryBar(p: CategoryProgress, showSkipped: Boolean) {
                 modifier = Modifier.padding(top = 8.dp)
             )
         }
+        if (showSkipped && p.notAllowed > 0) {
+            Text(
+                "${formatCount(p.notAllowed)} voicemail entries (Android lets only the voicemail app add them)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
     }
 }
 
@@ -301,9 +311,12 @@ private fun DoneSummary(s: BackupJobState.Done, onFinished: () -> Unit, onSwitch
     if (s.kind == JobKind.RESTORE) {
         Heading(Ionicons.CheckmarkCircle, "Restore done")
         AppCard {
+            val several = s.categories.size > 1
             s.categories.forEach {
-                SummaryRow("${it.category.label} added", formatCount(it.added))
-                SummaryRow("Already on the phone", formatCount(it.skipped))
+                val items = it.category.items.replaceFirstChar { c -> c.uppercase() }
+                SummaryRow("$items added", formatCount(it.added))
+                SummaryRow(if (several) "$items already on the phone" else "Already on the phone", formatCount(it.skipped))
+                if (it.notAllowed > 0) SummaryRow("Voicemail entries not added", formatCount(it.notAllowed))
             }
             SummaryRow("From", s.fileName)
             SummaryRow("Time taken", formatDuration(s.tookMillis))

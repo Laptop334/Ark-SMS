@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import android.provider.CallLog
 import android.provider.Telephony
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -60,7 +61,7 @@ internal class AndroidBackupController(private val context: Context) : BackupCon
 /**
  * Runs a backup or a restore as a foreground service (type dataSync) with a progress
  * notification, so it keeps going if Andy leaves the app. A backup only reads from the phone;
- * a restore only adds texts that aren't there yet.
+ * a restore only adds texts and calls that aren't there yet.
  */
 class BackupService : Service() {
     companion object {
@@ -89,27 +90,37 @@ class BackupService : Service() {
             if (BackupJobs.state.value !is BackupJobState.Running) stopSelf(startId)
             return START_NOT_STICKY
         }
+        val keys = intent.getStringArrayExtra(EXTRA_CATEGORIES)?.toSet() ?: setOf(BackupCategory.SMS.key)
+        val categories = AVAILABLE.filter { it.key in keys }.ifEmpty { listOf(BackupCategory.SMS) }
 
         createChannel()
         ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, notification(kind, 0, 0),
+            this, NOTIFICATION_ID, notification(kind, null, 0, 0),
             if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         )
         BackupJobs.cancelRequested = false
-        BackupJobs.state.value = BackupJobState.Running("", TEXTS_ONLY.map { CategoryProgress(it, 0, 0) }, 0, kind)
+        BackupJobs.state.value = BackupJobState.Running("", categories.map { CategoryProgress(it, 0, 0) }, 0, kind)
 
         thread(name = "ark-${kind.name.lowercase()}") {
+            var current: BackupCategory = categories.first()
             BackupJobs.state.value = try {
-                if (kind == JobKind.RESTORE) runRestore(location) else runBackup(location)
+                if (kind == JobKind.RESTORE) runRestore(location, categories) { current = it }
+                else runBackup(location, categories) { current = it }
             } catch (e: SecurityException) {
                 BackupJobState.Failed(
-                    if (kind == JobKind.RESTORE) "Android didn't let Ark SMS write texts. Ark SMS must be the default texting app while it restores."
-                    else "Ark SMS isn't allowed to read your texts. Allow it in Settings › Apps › Ark SMS › Permissions.",
+                    when {
+                        kind == JobKind.BACKUP ->
+                            "Ark SMS isn't allowed to read your ${current.items}. Allow it in Settings › Apps › Ark SMS › Permissions."
+                        current == BackupCategory.SMS ->
+                            "Android didn't let Ark SMS write texts. Ark SMS must be the default texting app while it restores."
+                        else ->
+                            "Android didn't let Ark SMS add ${current.items}. Allow it in Settings › Apps › Ark SMS › Permissions."
+                    },
                     kind
                 )
             } catch (e: Exception) {
                 BackupJobState.Failed(
-                    if (kind == JobKind.RESTORE) "The restore stopped: ${e.message ?: e.javaClass.simpleName}. Texts added before this stay; restoring again adds the rest."
+                    if (kind == JobKind.RESTORE) "The restore stopped: ${e.message ?: e.javaClass.simpleName}. Items added before this stay; restoring again adds the rest."
                     else "The backup stopped: ${e.message ?: e.javaClass.simpleName}. Nothing was saved.",
                     kind
                 )
@@ -127,58 +138,120 @@ class BackupService : Service() {
 
     // ---- Backup ----
 
-    private fun runBackup(folder: String): BackupJobState {
+    private fun runBackup(
+        folder: String,
+        categories: List<BackupCategory>,
+        onCategory: (BackupCategory) -> Unit
+    ): BackupJobState {
         val started = SystemClock.elapsedRealtime()
         val tree = DocumentFile.fromTreeUri(this, Uri.parse(folder))
         if (tree == null || !tree.exists() || !tree.canWrite()) {
             return BackupJobState.Failed("Ark SMS can't open the backup folder. Tap Backup folder on Home and pick it again.")
         }
 
-        val cursor = SmsReader.query(contentResolver)
-            ?: return BackupJobState.Failed("Couldn't read the texts on this phone.")
-        cursor.use { c ->
-            val total = c.count
-            val name = fileNameNow()
-            BackupJobs.state.value = running(JobKind.BACKUP, name, 0, total, 0, started)
+        // Each ticked category's rows, counted before anything is written (counts go in the manifest)
+        onCategory(BackupCategory.SMS)
+        val smsCursor = if (BackupCategory.SMS in categories) {
+            SmsReader.query(contentResolver) ?: return BackupJobState.Failed("Couldn't read the texts on this phone.")
+        } else null
+        smsCursor.use {
+            onCategory(BackupCategory.CALLS)
+            val callCursor = if (BackupCategory.CALLS in categories) {
+                CallLogReader.query(contentResolver) ?: return BackupJobState.Failed("Couldn't read the call log on this phone.")
+            } else null
+            callCursor.use {
+                val totals = buildMap {
+                    smsCursor?.let { put(BackupCategory.SMS, it.count) }
+                    callCursor?.let { put(BackupCategory.CALLS, it.count) }
+                }
+                val name = fileNameNow()
+                val progress = Progress(JobKind.BACKUP, name, totals, started)
+                progress.publish()
 
-            val doc = tree.createFile("application/zip", name)
-                ?: return BackupJobState.Failed("Couldn't create a file in the backup folder.")
-            val fileName = doc.name ?: name
-            val runner = BackupRunner(
-                openOutput = { contentResolver.openOutputStream(doc.uri, "w") ?: error("can't write the file") },
-                deleteOutput = { doc.delete() },
-                isCancelled = { BackupJobs.cancelRequested }
-            )
-            val progress = Throttle(JobKind.BACKUP, fileName, total, started)
-            val result = runner.run(manifest(total), SmsReader.iterator(c)) { done -> progress.update(done, 0) }
-            return when (result) {
-                BackupRunner.Result.Cancelled -> BackupJobState.Cancelled(JobKind.BACKUP)
-                is BackupRunner.Result.Completed -> BackupJobState.Done(
-                    fileName = fileName,
-                    sizeBytes = doc.length(),
-                    categories = listOf(CategoryProgress(BackupCategory.SMS, result.smsCount, total)),
-                    tookMillis = SystemClock.elapsedRealtime() - started
+                val doc = tree.createFile("application/zip", name)
+                    ?: return BackupJobState.Failed("Couldn't create a file in the backup folder.")
+                val fileName = doc.name ?: name
+                progress.fileName = fileName
+                val runner = BackupRunner(
+                    openOutput = { contentResolver.openOutputStream(doc.uri, "w") ?: error("can't write the file") },
+                    deleteOutput = { doc.delete() },
+                    isCancelled = { BackupJobs.cancelRequested }
                 )
+                val result = runner.run(
+                    manifest(totals),
+                    smsCursor?.let { SmsReader.iterator(it) },
+                    callCursor?.let { CallLogReader.iterator(it) }
+                ) { category, done ->
+                    onCategory(category)
+                    progress.update(category, done)
+                }
+                return when (result) {
+                    BackupRunner.Result.Cancelled -> BackupJobState.Cancelled(JobKind.BACKUP)
+                    is BackupRunner.Result.Completed -> BackupJobState.Done(
+                        fileName = fileName,
+                        sizeBytes = doc.length(),
+                        categories = totals.map { (category, total) ->
+                            val done = if (category == BackupCategory.CALLS) result.callCount else result.smsCount
+                            CategoryProgress(category, done, maxOf(total, done))
+                        },
+                        tookMillis = SystemClock.elapsedRealtime() - started
+                    )
+                }
             }
         }
     }
 
     // ---- Restore ----
 
-    private fun runRestore(file: String): BackupJobState {
+    private fun runRestore(
+        file: String,
+        chosen: List<BackupCategory>,
+        onCategory: (BackupCategory) -> Unit
+    ): BackupJobState {
         val started = SystemClock.elapsedRealtime()
         val kind = JobKind.RESTORE
-        if (!DefaultSmsApp.isDefault(this)) {
+        if (BackupCategory.SMS in chosen && !DefaultSmsApp.isDefault(this)) {
             return BackupJobState.Failed("Ark SMS must be the default texting app to restore texts. Start the restore again and allow it.", kind)
         }
         val uri = Uri.parse(file)
         val fileName = DocumentFile.fromSingleUri(this, uri)?.name ?: "backup"
         val manifest = contentResolver.openInputStream(uri)?.use { readManifest(it) }
             ?: return BackupJobState.Failed("This file isn't an Ark SMS backup, or Ark SMS can't open it.", kind)
-        val total = manifest.counts[BackupCategory.SMS.key] ?: 0
+        val categories = chosen.filter { it.key in manifest.included || (manifest.counts[it.key] ?: 0) > 0 }
+            .ifEmpty { return BackupJobState.Failed("This backup has none of the items you ticked.", kind) }
+        val totals = categories.associateWith { manifest.counts[it.key] ?: 0 }
+        val progress = Progress(kind, fileName, totals, started)
+        progress.publish()
 
+        for (category in categories) {
+            onCategory(category)
+            val result = when (category) {
+                BackupCategory.SMS -> restoreTexts(uri, progress)
+                BackupCategory.CALLS -> restoreCalls(uri, progress)
+                else -> continue
+            } ?: return BackupJobState.Cancelled(kind, progress.categories())
+            progress.set(category, result.read, result.skipped, result.notAllowed)
+            if (result is Restorer.Result.Stopped) {
+                return if (result.reason == "cancelled") BackupJobState.Cancelled(kind, progress.categories())
+                else BackupJobState.Failed(
+                    "Ark SMS stopped being the default texting app, so the restore stopped after adding " +
+                        "${formatCount(result.added)} texts. Restoring the same file again adds the rest.",
+                    kind
+                )
+            }
+        }
+        return BackupJobState.Done(
+            fileName = fileName,
+            sizeBytes = DocumentFile.fromSingleUri(this, uri)?.length() ?: 0,
+            categories = progress.categories(),
+            tookMillis = SystemClock.elapsedRealtime() - started,
+            kind = kind
+        )
+    }
+
+    /** Adds the missing texts. Null if cancelled while reading what's on the phone. */
+    private fun restoreTexts(uri: Uri, progress: Progress): Restorer.Result? {
         // Every text already on the phone, as small keys (one pass, read only)
-        BackupJobs.state.value = running(kind, fileName, 0, total, 0, started)
         val existing = HashSet<Long>()
         contentResolver.query(
             Telephony.Sms.CONTENT_URI,
@@ -186,28 +259,17 @@ class BackupService : Service() {
             null, null, null
         )?.use { c ->
             while (c.moveToNext()) {
-                if (BackupJobs.cancelRequested) return BackupJobState.Cancelled(kind, listOf(CategoryProgress(BackupCategory.SMS, 0, total)))
+                if (BackupJobs.cancelRequested) return null
                 existing += SmsMatching.key(
                     c.getStringOrNull(0), c.getLongOrNull(1), c.getLongOrNull(2)?.toInt(), c.getStringOrNull(3)
                 )
             }
-        } ?: return BackupJobState.Failed("Couldn't read the texts on this phone.", kind)
+        } ?: error("couldn't read the texts on this phone")
 
-        val restorer = SmsRestorer(
+        val restorer = smsRestorer(
             existingKeys = existing,
             insert = { batch ->
-                val values = batch.map { r ->
-                    ContentValues().apply {
-                        SmsMatching.insertValues(r).forEach { (k, v) ->
-                            when (v) {
-                                is Int -> put(k, v)
-                                is Long -> put(k, v)
-                                else -> put(k, v.toString())
-                            }
-                        }
-                    }
-                }.toTypedArray()
-                contentResolver.bulkInsert(Telephony.Sms.CONTENT_URI, values)
+                contentResolver.bulkInsert(Telephony.Sms.CONTENT_URI, batch.map { contentValues(SmsMatching.insertValues(it)) }.toTypedArray())
             },
             stopReason = {
                 when {
@@ -217,57 +279,110 @@ class BackupService : Service() {
                 }
             }
         )
-        val progress = Throttle(kind, fileName, total, started)
-        val result = contentResolver.openInputStream(uri)?.use { input ->
-            readBackupTexts(input) { texts -> restorer.run(texts) { read, skipped -> progress.update(read, skipped) } }
-        } ?: return BackupJobState.Failed("Ark SMS can't open this backup file.", kind)
+        return contentResolver.openInputStream(uri)?.use { input ->
+            readBackupTexts(input) { texts ->
+                restorer.run(texts) { read, skipped, notAllowed -> progress.update(BackupCategory.SMS, read, skipped, notAllowed) }
+            }
+        } ?: error("Ark SMS can't open this backup file")
+    }
 
-        val categories = listOf(CategoryProgress(BackupCategory.SMS, result.read, maxOf(total, result.read), result.skipped))
-        return when (result) {
-            is SmsRestorer.Result.Completed -> BackupJobState.Done(
-                fileName = fileName,
-                sizeBytes = DocumentFile.fromSingleUri(this, uri)?.length() ?: 0,
-                categories = categories,
-                tookMillis = SystemClock.elapsedRealtime() - started,
-                kind = kind
-            )
-            is SmsRestorer.Result.Stopped ->
-                if (result.reason == "cancelled") BackupJobState.Cancelled(kind, categories)
-                else BackupJobState.Failed(
-                    "Ark SMS stopped being the default texting app, so the restore stopped after adding " +
-                        "${formatCount(result.added)} texts. Restoring the same file again adds the rest.",
-                    kind
-                )
+    /** Adds the missing calls. Null if cancelled while reading what's on the phone. */
+    private fun restoreCalls(uri: Uri, progress: Progress): Restorer.Result? {
+        val existing = HashSet<Long>()
+        // The call log's columns on this phone: a backup from a newer Android may carry columns
+        // this one doesn't have, and Android refuses a call with an unknown column.
+        val columns: Set<String>
+        contentResolver.query(
+            CallLog.Calls.CONTENT_URI,
+            arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.DATE, CallLog.Calls.DURATION, CallLog.Calls.TYPE),
+            null, null, null
+        )?.use { c ->
+            while (c.moveToNext()) {
+                if (BackupJobs.cancelRequested) return null
+                existing += CallMatching.key(c.getStringOrNull(0), c.getLongOrNull(1), c.getLongOrNull(2), c.getLongOrNull(3)?.toInt())
+            }
+        } ?: error("couldn't read the call log on this phone")
+        columns = contentResolver.query(CallLog.Calls.CONTENT_URI, null, "0", null, null)
+            ?.use { it.columnNames.toSet() } ?: emptySet()
+
+        val restorer = callRestorer(
+            existingKeys = existing,
+            insert = { batch ->
+                val values = batch.map { call ->
+                    contentValues(CallMatching.insertValues(call).filterKeys { columns.isEmpty() || it in columns })
+                }.toTypedArray()
+                contentResolver.bulkInsert(CallLog.Calls.CONTENT_URI, values)
+            },
+            stopReason = { if (BackupJobs.cancelRequested) "cancelled" else null }
+        )
+        return contentResolver.openInputStream(uri)?.use { input ->
+            readBackupCalls(input) { calls ->
+                restorer.run(calls) { read, skipped, notAllowed -> progress.update(BackupCategory.CALLS, read, skipped, notAllowed) }
+            }
+        } ?: error("Ark SMS can't open this backup file")
+    }
+
+    private fun contentValues(map: Map<String, Any>) = ContentValues().apply {
+        map.forEach { (k, v) ->
+            when (v) {
+                is Int -> put(k, v)
+                is Long -> put(k, v)
+                else -> put(k, v.toString())
+            }
         }
     }
 
     // ---- Shared ----
 
-    /** Screen updates at most every 100 ms, the notification once a second. */
-    private inner class Throttle(val kind: JobKind, val fileName: String, val total: Int, val started: Long) {
+    /**
+     * Progress of every category in the job. Screen updates at most every 100 ms, the
+     * notification once a second.
+     */
+    private inner class Progress(
+        val kind: JobKind,
+        var fileName: String,
+        totals: Map<BackupCategory, Int>,
+        val started: Long
+    ) {
+        private val rows = LinkedHashMap<BackupCategory, CategoryProgress>().apply {
+            totals.forEach { (c, t) -> put(c, CategoryProgress(c, 0, t)) }
+        }
         private var lastScreen = 0L
         private var lastNotification = 0L
 
-        fun update(done: Int, skipped: Int) {
+        fun categories(): List<CategoryProgress> = rows.values.toList()
+
+        fun set(category: BackupCategory, done: Int, skipped: Int = 0, notAllowed: Int = 0) {
+            val old = rows[category] ?: return
+            rows[category] = CategoryProgress(category, done, maxOf(old.total, done), skipped, notAllowed)
+        }
+
+        fun publish() {
+            BackupJobs.state.value = BackupJobState.Running(
+                fileName = fileName,
+                categories = categories(),
+                elapsedMillis = SystemClock.elapsedRealtime() - started,
+                kind = kind
+            )
+        }
+
+        fun update(category: BackupCategory, done: Int, skipped: Int = 0, notAllowed: Int = 0) {
+            set(category, done, skipped, notAllowed)
             val now = SystemClock.elapsedRealtime()
+            val total = rows[category]?.total ?: 0
             if (now - lastScreen >= SCREEN_EVERY_MS || done == total) {
                 lastScreen = now
-                BackupJobs.state.value = running(kind, fileName, done, total, skipped, started)
+                publish()
             }
             if (now - lastNotification >= NOTIFICATION_EVERY_MS) {
                 lastNotification = now
-                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(kind, done, total))
+                getSystemService(NotificationManager::class.java).notify(
+                    NOTIFICATION_ID,
+                    notification(kind, category, rows.values.sumOf { it.done }, rows.values.sumOf { it.total })
+                )
             }
         }
     }
-
-    private fun running(kind: JobKind, fileName: String, done: Int, total: Int, skipped: Int, started: Long) =
-        BackupJobState.Running(
-            fileName = fileName,
-            categories = listOf(CategoryProgress(BackupCategory.SMS, done, maxOf(total, done), skipped)),
-            elapsedMillis = SystemClock.elapsedRealtime() - started,
-            kind = kind
-        )
 
     private fun fileNameNow(): String {
         val c = Calendar.getInstance()
@@ -277,7 +392,7 @@ class BackupService : Service() {
         )
     }
 
-    private fun manifest(smsCount: Int): BackupManifest {
+    private fun manifest(counts: Map<BackupCategory, Int>): BackupManifest {
         val info = packageManager.getPackageInfo(packageName, 0)
         return BackupManifest(
             appVersion = info.versionName ?: "",
@@ -286,8 +401,8 @@ class BackupService : Service() {
             androidVersion = Build.VERSION.RELEASE ?: "",
             androidSdk = Build.VERSION.SDK_INT,
             createdAt = System.currentTimeMillis(),
-            included = TEXTS_ONLY.map { it.key },
-            counts = mapOf(BackupCategory.SMS.key to smsCount)
+            included = counts.keys.map { it.key },
+            counts = counts.mapKeys { it.key.key }
         )
     }
 
@@ -299,9 +414,11 @@ class BackupService : Service() {
         }
     }
 
-    private fun notification(kind: JobKind, done: Int, total: Int) = NotificationCompat.Builder(this, CHANNEL_ID)
+    private fun notification(kind: JobKind, category: BackupCategory?, done: Int, total: Int) = NotificationCompat.Builder(this, CHANNEL_ID)
         .setSmallIcon(if (kind == JobKind.RESTORE) android.R.drawable.stat_sys_download else android.R.drawable.stat_sys_upload)
-        .setContentTitle(if (kind == JobKind.RESTORE) "Restoring texts" else "Backing up texts")
+        .setContentTitle(
+            (if (kind == JobKind.RESTORE) "Restoring" else "Backing up") + (category?.let { " ${it.items}" } ?: "")
+        )
         .setContentText(if (total > 0) "${formatCount(done)} of ${formatCount(total)}" else "Getting ready…")
         .setProgress(total, done, total == 0)
         .setOngoing(true)
@@ -324,5 +441,5 @@ class BackupService : Service() {
 private fun android.database.Cursor.getStringOrNull(i: Int) = if (isNull(i)) null else getString(i)
 private fun android.database.Cursor.getLongOrNull(i: Int) = if (isNull(i)) null else getLong(i)
 
-/** Texts only for now; the other categories come in later versions. */
-private val TEXTS_ONLY = listOf(BackupCategory.SMS)
+/** The categories built so far, in the order they're backed up and restored. */
+private val AVAILABLE = BackupCategory.entries.filter { it.availableNow }

@@ -2,6 +2,8 @@ package com.ironveil.arksms.ui
 
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.ironveil.arksms.ionicons.Ionicons
+import com.ironveil.arksms.ionicons.CloudUpload
+import com.ironveil.arksms.ionicons.CloudUploadOutline
 import com.ironveil.arksms.ionicons.Home
 import com.ironveil.arksms.ionicons.HomeOutline
 import com.ironveil.arksms.ionicons.InformationCircle
@@ -19,6 +21,8 @@ import com.ironveil.arksms.ionicons.SettingsOutline
  */
 enum class Destination(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
     HOME("Home", Ionicons.HomeOutline, Ionicons.Home),
+    /** Opened from Home's Back up now card; not in the menu or toolbar. */
+    BACKUP("Back up", Ionicons.CloudUploadOutline, Ionicons.CloudUpload),
     ABOUT("About", Ionicons.InformationCircleOutline, Ionicons.InformationCircle),
     SETTINGS("Settings", Ionicons.SettingsOutline, Ionicons.Settings);
 

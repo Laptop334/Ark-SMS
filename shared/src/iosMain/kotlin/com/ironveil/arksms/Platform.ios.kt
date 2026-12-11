@@ -27,3 +27,29 @@ actual fun rememberKeyValueStore(): KeyValueStore = remember {
 // TODO(iOS): Ark SMS is Android only (iOS gives apps no access to texts); nothing to do here.
 @Composable
 actual fun KeepScreenOn(enabled: Boolean) {}
+
+// Ark SMS can't back up on iPhone (no access to texts); these do nothing.
+private object NoBackups : com.ironveil.arksms.backup.BackupController, com.ironveil.arksms.backup.BackupFolderAccess {
+    override val state = kotlinx.coroutines.flow.MutableStateFlow<com.ironveil.arksms.backup.BackupJobState>(
+        com.ironveil.arksms.backup.BackupJobState.Idle
+    )
+    override fun start(folder: String, categories: Set<com.ironveil.arksms.backup.BackupCategory>) {}
+    override fun cancel() {}
+    override fun clearFinished() {}
+    override fun displayName(folder: String): String? = null
+    override fun listBackups(folder: String) = emptyList<com.ironveil.arksms.backup.BackupFileInfo>()
+}
+
+@Composable
+actual fun rememberBackupController(): com.ironveil.arksms.backup.BackupController = NoBackups
+
+@Composable
+actual fun rememberBackupFolderAccess(): com.ironveil.arksms.backup.BackupFolderAccess = NoBackups
+
+@Composable
+actual fun rememberFolderPicker(onPicked: (String) -> Unit): () -> Unit = {}
+
+@Composable
+actual fun rememberBackupPermissionRequest(onResult: (granted: Boolean) -> Unit) = PermissionRequest(false) {}
+
+actual fun formatDateTime(millis: Long): String = millis.toString()

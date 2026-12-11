@@ -1,6 +1,24 @@
 package com.ironveil.arksms
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.documentfile.provider.DocumentFile
+import com.ironveil.arksms.backup.AndroidBackupController
+import com.ironveil.arksms.backup.BackupController
+import com.ironveil.arksms.backup.BackupFileInfo
+import com.ironveil.arksms.backup.BackupFolderAccess
+import com.ironveil.arksms.backup.BackupFormat
+import com.ironveil.arksms.backup.readManifest
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.ColorScheme
@@ -53,3 +71,82 @@ actual fun KeepScreenOn(enabled: Boolean) {
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
 }
+
+@Composable
+actual fun rememberBackupController(): BackupController {
+    val context = LocalContext.current.applicationContext
+    return remember { AndroidBackupController(context) }
+}
+
+@Composable
+actual fun rememberBackupFolderAccess(): BackupFolderAccess {
+    val context = LocalContext.current.applicationContext
+    return remember { AndroidBackupFolderAccess(context) }
+}
+
+private class AndroidBackupFolderAccess(private val context: Context) : BackupFolderAccess {
+    private fun tree(folder: String): DocumentFile? {
+        val uri = Uri.parse(folder)
+        val allowed = context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
+        if (!allowed) return null
+        return DocumentFile.fromTreeUri(context, uri)?.takeIf { it.exists() }
+    }
+
+    override fun displayName(folder: String): String? = runCatching { tree(folder)?.name }.getOrNull()
+
+    override fun listBackups(folder: String): List<BackupFileInfo> {
+        val tree = tree(folder) ?: return emptyList()
+        return tree.listFiles()
+            .filter { it.isFile && BackupFormat.isBackupFileName(it.name ?: "") }
+            .map { file ->
+                BackupFileInfo(
+                    name = file.name ?: "",
+                    sizeBytes = file.length(),
+                    lastModified = file.lastModified(),
+                    manifest = runCatching {
+                        context.contentResolver.openInputStream(file.uri)?.use { readManifest(it) }
+                    }.getOrNull()
+                )
+            }
+            .sortedByDescending { it.createdAt }
+    }
+}
+
+@Composable
+actual fun rememberFolderPicker(onPicked: (String) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val currentOnPicked by rememberUpdatedState(onPicked)
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            // Keep access after restarts
+            context.contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+            currentOnPicked(uri.toString())
+        }
+    }
+    return { launcher.launch(null) }
+}
+
+@Composable
+actual fun rememberBackupPermissionRequest(onResult: (granted: Boolean) -> Unit): PermissionRequest {
+    val context = LocalContext.current
+    val currentOnResult by rememberUpdatedState(onResult)
+    fun has(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
+    val wanted = buildList {
+        add(Manifest.permission.READ_SMS)
+        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    var granted by remember { mutableStateOf(has(Manifest.permission.READ_SMS)) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        granted = has(Manifest.permission.READ_SMS)
+        currentOnResult(granted)
+    }
+    return PermissionRequest(granted) {
+        if (wanted.all { has(it) }) currentOnResult(true) else launcher.launch(wanted.toTypedArray())
+    }
+}
+
+actual fun formatDateTime(millis: Long): String =
+    java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+        .format(java.util.Date(millis))

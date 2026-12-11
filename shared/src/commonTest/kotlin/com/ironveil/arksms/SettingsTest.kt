@@ -26,4 +26,15 @@ class SettingsTest {
         SettingsState(store).setKeepScreenOn(true)
         assertTrue(SettingsState(store).settings.keepScreenOn)
     }
+
+    @Test
+    fun backupFolderSavesAndReloads() {
+        val store = MemoryStore()
+        kotlin.test.assertNull(SettingsState(store).settings.backupFolder)
+        SettingsState(store).setBackupFolder("content://com.android.externalstorage.documents/tree/primary%3ABackups")
+        kotlin.test.assertEquals(
+            "content://com.android.externalstorage.documents/tree/primary%3ABackups",
+            SettingsState(store).settings.backupFolder
+        )
+    }
 }

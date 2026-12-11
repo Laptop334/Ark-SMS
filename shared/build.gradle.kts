@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 kotlin {
@@ -31,12 +32,17 @@ kotlin {
             api(compose.foundation)
             api(compose.material3)
             api(compose.ui)
+            // Backup file format (offline library; adds no permissions)
+            implementation(libs.kotlinx.serialization.json)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
+            implementation(libs.androidx.core.ktx)
+            // Create, list and delete backup files in the folder Andy picks
+            implementation(libs.androidx.documentfile)
         }
     }
 }

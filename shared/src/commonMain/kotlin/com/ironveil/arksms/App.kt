@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import com.ironveil.arksms.data.rememberSettingsState
 import com.ironveil.arksms.theme.AppTheme
 import com.ironveil.arksms.ui.AboutScreen
+import com.ironveil.arksms.ui.BackupScreen
 import com.ironveil.arksms.ui.AppSideMenu
 import com.ironveil.arksms.ui.Destination
 import com.ironveil.arksms.ui.FloatingBottomBar
@@ -39,6 +40,16 @@ fun App() {
     AppTheme(settingsState.settings) {
         var destination by remember { mutableStateOf(Destination.HOME) }
         var menuOpen by remember { mutableStateOf(false) }
+        val backup = rememberBackupController()
+        val folderAccess = rememberBackupFolderAccess()
+        val folder = settingsState.settings.backupFolder
+        // First backup: pick the folder, then go on to the backup screen
+        var backupAfterPick by remember { mutableStateOf(false) }
+        val pickFolder = rememberFolderPicker { picked ->
+            settingsState.setBackupFolder(picked)
+            if (backupAfterPick) destination = Destination.BACKUP
+            backupAfterPick = false
+        }
 
         // Back: close the menu, then return to Home
         PlatformBackHandler(enabled = menuOpen) { menuOpen = false }
@@ -68,7 +79,23 @@ fun App() {
             ) { padding ->
                 Box(modifier = Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
                     when (destination) {
-                        Destination.HOME -> HomeScreen()
+                        Destination.HOME -> HomeScreen(
+                            folder = folder,
+                            folderAccess = folderAccess,
+                            controller = backup,
+                            onBackUpNow = {
+                                if (folder == null) { backupAfterPick = true; pickFolder() }
+                                else destination = Destination.BACKUP
+                            },
+                            onPickFolder = { backupAfterPick = false; pickFolder() }
+                        )
+                        Destination.BACKUP -> BackupScreen(
+                            folder = folder,
+                            folderAccess = folderAccess,
+                            controller = backup,
+                            onPickFolder = { backupAfterPick = false; pickFolder() },
+                            onFinished = { destination = Destination.HOME }
+                        )
                         Destination.ABOUT -> AboutScreen()
                         Destination.SETTINGS -> SettingsScreen(settingsState)
                     }

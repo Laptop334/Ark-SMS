@@ -8,47 +8,144 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.ironveil.arksms.backup.BackupCategory
+import com.ironveil.arksms.backup.BackupController
+import com.ironveil.arksms.backup.BackupFileInfo
+import com.ironveil.arksms.backup.BackupFolderAccess
+import com.ironveil.arksms.backup.BackupJobState
+import com.ironveil.arksms.backup.formatBytes
+import com.ironveil.arksms.backup.formatCount
+import com.ironveil.arksms.formatDateTime
+import com.ironveil.arksms.ionicons.ArchiveOutline
 import com.ironveil.arksms.ionicons.CloudDownloadOutline
 import com.ironveil.arksms.ionicons.CloudUploadOutline
 import com.ironveil.arksms.ionicons.FolderOpenOutline
 import com.ironveil.arksms.ionicons.Ionicons
 import com.ironveil.arksms.ionicons.TimeOutline
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * Home: Back up now and Restore, then the backup folder and the last backup.
- * Phase 1 shows them as "coming soon"; Phase 2 (backup) and Phase 3 (restore) make them work.
+ * Home: Back up now and Restore, then the backup folder, the last backup and the backup files
+ * found in the folder (newest first). Restore comes in Phase 3.
  */
 @Composable
-fun HomeScreen() {
+fun HomeScreen(
+    folder: String?,
+    folderAccess: BackupFolderAccess,
+    controller: BackupController,
+    onBackUpNow: () -> Unit,
+    onPickFolder: () -> Unit
+) {
+    val job by controller.state.collectAsState()
+    // Read the folder off the main thread; again whenever a backup finishes
+    val finishedKey = job !is BackupJobState.Running
+    val folderName by produceState<String?>(null, folder) {
+        value = folder?.let { withContext(Dispatchers.Default) { folderAccess.displayName(it) } }
+    }
+    val files by produceState<List<BackupFileInfo>?>(null, folder, finishedKey) {
+        value = folder?.let { withContext(Dispatchers.Default) { folderAccess.listBackups(it) } } ?: emptyList()
+    }
+    var opened by remember { mutableStateOf<BackupFileInfo?>(null) }
+
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        ActionCard(Ionicons.CloudUploadOutline, "Back up now", "Texts, picture messages, call log, contacts and blocked numbers. Coming soon.")
-        ActionCard(Ionicons.CloudDownloadOutline, "Restore", "Put a backup back on this phone. Coming soon.")
-        Text(
-            "Backups",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 4.dp)
+        ActionCard(
+            Ionicons.CloudUploadOutline, "Back up now",
+            (job as? BackupJobState.Running)?.let { "Backing up… ${(it.fraction * 100).toInt()}%. Tap to watch." }
+                ?: "Texts for now. Picture messages, call log, contacts and blocked numbers come in later versions.",
+            onClick = onBackUpNow
         )
-        ActionCard(Ionicons.FolderOpenOutline, "Backup folder", "Not chosen yet")
-        ActionCard(Ionicons.TimeOutline, "Last backup", "None yet")
+        ActionCard(Ionicons.CloudDownloadOutline, "Restore", "Put a backup back on this phone. Coming in the next version.")
+
+        SectionTitle("Backups")
+        ActionCard(
+            Ionicons.FolderOpenOutline, "Backup folder",
+            when {
+                folder == null -> "Not chosen yet. Tap to choose."
+                folderName != null -> "$folderName · tap to change"
+                else -> "Ark SMS can't open the saved folder. Tap to pick it again."
+            },
+            onClick = onPickFolder
+        )
+        val newest = files?.firstOrNull()
+        ActionCard(
+            Ionicons.TimeOutline, "Last backup",
+            when {
+                files == null -> "Looking…"
+                newest == null -> "None yet"
+                else -> describe(newest)
+            },
+            onClick = newest?.let { { opened = it } }
+        )
+
+        if (!files.isNullOrEmpty()) {
+            SectionTitle("Backup files")
+            files!!.forEach { file ->
+                ActionCard(Ionicons.ArchiveOutline, file.name, describe(file), onClick = { opened = file })
+            }
+        }
+    }
+
+    opened?.let { file ->
+        AlertDialog(
+            onDismissRequest = { opened = null },
+            confirmButton = { TextButton(onClick = { opened = null }) { Text("OK") } },
+            title = { Text(file.name, style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Made ${formatDateTime(file.createdAt)}")
+                    val m = file.manifest
+                    if (m == null) {
+                        Text("Ark SMS couldn't read this file's details.")
+                    } else {
+                        if (m.phoneModel.isNotBlank()) Text("On ${m.phoneModel}, Android ${m.androidVersion}")
+                        m.counts.forEach { (key, count) ->
+                            Text("${BackupCategory.byKey(key)?.label ?: key}: ${formatCount(count)}")
+                        }
+                    }
+                    Text("Size ${formatBytes(file.sizeBytes)}")
+                    Text(
+                        "Restoring from a backup comes in the next version.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+            }
+        )
     }
 }
 
+/** `Dec 11, 2026, 3:40 PM · 1,234 texts · 210.5 KB` */
+private fun describe(file: BackupFileInfo): String = buildList {
+    add(formatDateTime(file.createdAt))
+    file.manifest?.counts?.get(BackupCategory.SMS.key)?.let { add("${formatCount(it)} texts") }
+    add(formatBytes(file.sizeBytes))
+}.joinToString(" · ")
+
 @Composable
-private fun ActionCard(icon: ImageVector, title: String, subtitle: String) {
-    AppCard {
+private fun ActionCard(icon: ImageVector, title: String, subtitle: String, onClick: (() -> Unit)? = null) {
+    AppCard(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
             Column(modifier = Modifier.weight(1f).padding(start = 16.dp)) {

@@ -25,7 +25,9 @@ data class AppSettings(
     val dynamicColor: Boolean = false,
     val amoled: Boolean = false,
     /** Keep the screen on while Ark SMS is open (plan: Settings › Keep screen on, default on). */
-    val keepScreenOn: Boolean = true
+    val keepScreenOn: Boolean = true,
+    /** Where backups are saved: the folder Android's picker returned (a content:// address), or null. */
+    val backupFolder: String? = null
 )
 
 /** Settings that survive restarts. Read `settings`, change them with the setters. */
@@ -40,7 +42,8 @@ class SettingsState(private val store: KeyValueStore) {
             accent = AccentColor.entries.firstOrNull { it.name == store.getString("accent") } ?: d.accent,
             dynamicColor = store.getString("dynamic") == "true",
             amoled = store.getString("amoled") == "true",
-            keepScreenOn = store.getString("keep_screen_on")?.let { it == "true" } ?: d.keepScreenOn
+            keepScreenOn = store.getString("keep_screen_on")?.let { it == "true" } ?: d.keepScreenOn,
+            backupFolder = store.getString("backup_folder")?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -49,6 +52,7 @@ class SettingsState(private val store: KeyValueStore) {
     fun setDynamicColor(v: Boolean) { store.putString("dynamic", v.toString()); settings = settings.copy(dynamicColor = v) }
     fun setAmoled(v: Boolean) { store.putString("amoled", v.toString()); settings = settings.copy(amoled = v) }
     fun setKeepScreenOn(v: Boolean) { store.putString("keep_screen_on", v.toString()); settings = settings.copy(keepScreenOn = v) }
+    fun setBackupFolder(v: String) { store.putString("backup_folder", v); settings = settings.copy(backupFolder = v) }
 }
 
 @Composable

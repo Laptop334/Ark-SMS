@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import com.ironveil.arksms.backup.BackupCategory
+import com.ironveil.arksms.backup.ContactAccount
 import com.ironveil.arksms.backup.AndroidBackupController
 import com.ironveil.arksms.backup.BackupController
 import com.ironveil.arksms.backup.BackupFileInfo
@@ -161,6 +162,10 @@ actual fun rememberBackupPermissionRequest(restore: Boolean, onResult: (granted:
             add(Manifest.permission.READ_CALL_LOG)
             if (restore) add(Manifest.permission.WRITE_CALL_LOG)
         }
+        if (BackupCategory.CONTACTS in categories) {
+            add(Manifest.permission.READ_CONTACTS)
+            if (restore) add(Manifest.permission.WRITE_CONTACTS)
+        }
     }
     // Bumped after Android answers, so screens showing `granted` look again
     var answered by remember { mutableStateOf(0) }
@@ -178,6 +183,55 @@ actual fun rememberBackupPermissionRequest(restore: Boolean, onResult: (granted:
             if (wanted.all { has(it) }) currentOnResult(true) else launcher.launch(wanted.toTypedArray())
         }
     )
+}
+
+@Composable
+actual fun rememberContactAccounts(): () -> List<ContactAccount> {
+    val context = LocalContext.current.applicationContext
+    return remember { { contactAccounts(context) } }
+}
+
+/**
+ * Accounts that keep contacts and can take new ones (their contacts sync adapter uploads), as
+ * Android shows them to Ark SMS, plus any such account that already has contacts on the phone;
+ * Google first, "This phone only" last.
+ */
+private fun contactAccounts(context: Context): List<ContactAccount> {
+    val writable = runCatching {
+        android.content.ContentResolver.getSyncAdapterTypes()
+            .filter { it.authority == android.provider.ContactsContract.AUTHORITY && it.supportsUploading() }
+            .map { it.accountType }.toSet()
+    }.getOrDefault(emptySet())
+    val found = LinkedHashSet<Pair<String, String>>()
+    runCatching {
+        android.accounts.AccountManager.get(context).accounts
+            .filter { it.type in writable }
+            .forEach { found += it.type to it.name }
+    }
+    runCatching {
+        context.contentResolver.query(
+            android.provider.ContactsContract.RawContacts.CONTENT_URI,
+            arrayOf("account_type", "account_name"), "deleted = 0 AND account_type IS NOT NULL", null, null
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val type = c.getString(0) ?: continue
+                val name = c.getString(1) ?: continue
+                if (type in writable) found += type to name
+            }
+        }
+    }
+    val labels = runCatching {
+        android.accounts.AccountManager.get(context).authenticatorTypes.associate { a ->
+            a.type to runCatching { context.packageManager.getResourcesForApplication(a.packageName).getString(a.labelId) }.getOrNull()
+        }
+    }.getOrDefault(emptyMap())
+    val accounts = found
+        .sortedBy { (type, _) -> if (type == "com.google") 0 else 1 }
+        .map { (type, name) ->
+            val kind = if (type == "com.google") "Google" else labels[type] ?: type
+            ContactAccount(type, name, "$kind · $name")
+        }
+    return accounts + ContactAccount(null, null, "This phone only")
 }
 
 actual fun formatDateTime(millis: Long): String =

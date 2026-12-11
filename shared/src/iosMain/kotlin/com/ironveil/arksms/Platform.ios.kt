@@ -34,13 +34,20 @@ private object NoBackups : com.ironveil.arksms.backup.BackupController, com.iron
         com.ironveil.arksms.backup.BackupJobState.Idle
     )
     override fun start(folder: String, categories: Set<com.ironveil.arksms.backup.BackupCategory>) {}
-    override fun startRestore(file: String, categories: Set<com.ironveil.arksms.backup.BackupCategory>) {}
+    override fun startRestore(
+        file: String,
+        categories: Set<com.ironveil.arksms.backup.BackupCategory>,
+        contactAccount: com.ironveil.arksms.backup.ContactAccount?
+    ) {}
     override fun describe(file: String): com.ironveil.arksms.backup.BackupFileInfo? = null
     override fun cancel() {}
     override fun clearFinished() {}
     override fun displayName(folder: String): String? = null
     override fun listBackups(folder: String) = emptyList<com.ironveil.arksms.backup.BackupFileInfo>()
 }
+
+@Composable
+actual fun rememberContactAccounts(): () -> List<com.ironveil.arksms.backup.ContactAccount> = { emptyList() }
 
 @Composable
 actual fun rememberBackupController(): com.ironveil.arksms.backup.BackupController = NoBackups

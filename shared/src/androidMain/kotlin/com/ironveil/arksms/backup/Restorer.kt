@@ -9,8 +9,11 @@ import java.util.zip.ZipInputStream
  *
  * Never deletes or edits anything: the only thing it does to the phone is [insert].
  *
- * @param existingKeys [key]s of every item already on the phone. Items added here are added to
+ * @param existingKeys keys of every item already on the phone. Items added here are added to
  *   it too, so the same item twice in one file is written once.
+ * @param keys an item's keys: it's already on the phone if any of them is in [existingKeys]
+ *   (texts and calls have one; a contact has one per number or email).
+ * @param rememberKeys the keys an added item puts into [existingKeys].
  * @param prepare turns a backed-up item into what is written back, or null if Android won't let
  *   Ark SMS add it (counted as not allowed).
  * @param insert writes a batch of prepared items.
@@ -19,7 +22,8 @@ import java.util.zip.ZipInputStream
  */
 class Restorer<T>(
     private val existingKeys: MutableSet<Long>,
-    private val key: (T) -> Long,
+    private val keys: (T) -> List<Long>,
+    private val rememberKeys: (T) -> List<Long> = keys,
     private val prepare: (T) -> T?,
     private val insert: (List<T>) -> Unit,
     private val stopReason: () -> String?,
@@ -66,8 +70,11 @@ class Restorer<T>(
             val item = prepare(items.next())
             when {
                 item == null -> notAllowed++
-                !existingKeys.add(key(item)) -> skipped++
-                else -> batch += item
+                keys(item).any { it in existingKeys } -> skipped++
+                else -> {
+                    existingKeys += rememberKeys(item)
+                    batch += item
+                }
             }
             read++
             if (batch.size >= batchSize) {
@@ -88,7 +95,7 @@ fun smsRestorer(
     insert: (List<SmsRecord>) -> Unit,
     stopReason: () -> String?,
     batchSize: Int = 100
-) = Restorer(existingKeys, SmsMatching::key, SmsMatching::forRestore, insert, stopReason, batchSize)
+) = Restorer(existingKeys, { listOf(SmsMatching.key(it)) }, prepare = SmsMatching::forRestore, insert = insert, stopReason = stopReason, batchSize = batchSize)
 
 /** A [Restorer] for calls: voicemail entries are not allowed, the rest come back as seen. */
 fun callRestorer(
@@ -96,7 +103,21 @@ fun callRestorer(
     insert: (List<CallRecord>) -> Unit,
     stopReason: () -> String?,
     batchSize: Int = 100
-) = Restorer(existingKeys, CallMatching::key, CallMatching::forRestore, insert, stopReason, batchSize)
+) = Restorer(existingKeys, { listOf(CallMatching.key(it)) }, prepare = CallMatching::forRestore, insert = insert, stopReason = stopReason, batchSize = batchSize)
+
+/**
+ * A [Restorer] for contacts: skipped if the same name shares a number or email with one on the
+ * phone; only Android's standard details are written back.
+ */
+fun contactRestorer(
+    existingKeys: MutableSet<Long>,
+    insert: (List<ContactRecord>) -> Unit,
+    stopReason: () -> String?,
+    batchSize: Int = 50
+) = Restorer(
+    existingKeys, ContactMatching::keys, ContactMatching::rememberKeys,
+    ContactMatching::forRestore, insert, stopReason, batchSize
+)
 
 /**
  * Streams one `.jsonl` file out of a backup zip, a line at a time, and hands the items to
@@ -123,6 +144,10 @@ fun <R, T> readBackupEntry(
 /** The texts (`sms.jsonl`) of a backup zip, streamed. */
 fun <T> readBackupTexts(input: InputStream, block: (Iterator<SmsRecord>) -> T): T =
     readBackupEntry(input, BackupFormat.SMS_ENTRY, BackupFormat::decodeSms, block)
+
+/** The contacts (`contacts.jsonl`) of a backup zip, streamed. Older backups have none. */
+fun <T> readBackupContacts(input: InputStream, block: (Iterator<ContactRecord>) -> T): T =
+    readBackupEntry(input, BackupFormat.CONTACTS_ENTRY, BackupFormat::decodeContact, block)
 
 /** The calls (`calls.jsonl`) of a backup zip, streamed. Older backups have none. */
 fun <T> readBackupCalls(input: InputStream, block: (Iterator<CallRecord>) -> T): T =

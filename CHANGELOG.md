@@ -3,6 +3,16 @@
 Every version of the app, newest first. The version number is set in `version.properties`.
 Ark SMS has no database; settings only.
 
+## 0.1.4 (build 5) - 2026-12-11
+
+- Back up contacts: `contacts.jsonl` (every contact with all its details, photos full size)
+  and `contacts.vcf` (standard vCards made by Android, for any contacts app).
+- Restore contacts: only contacts that aren't on the phone yet are added (same name and a
+  shared number or email, or the same name when there's neither), into the account picked on
+  a new "Where should contacts go?" step. Groups and other apps' details aren't restored.
+- Restore order is contacts, texts, calls, so restored conversations show names.
+- Restoring only contacts doesn't need Ark SMS to be the default texting app.
+
 ## 0.1.3 (build 4) - 2026-12-11
 
 - Back up the call log: number, time, length, type (incoming, outgoing, missed, rejected,

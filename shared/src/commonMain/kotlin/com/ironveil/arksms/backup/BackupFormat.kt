@@ -9,6 +9,8 @@ import kotlinx.serialization.json.Json
  * - `manifest.json` (written first, so the file list reads it quickly): [BackupManifest]
  * - `sms.jsonl`: one [SmsRecord] per line
  * - `calls.jsonl`: one [CallRecord] per line (from 0.1.3; older files just don't have it)
+ * - `contacts.jsonl`: one [ContactRecord] per line (from 0.1.4): what Ark SMS restores from
+ * - `contacts.vcf`: the same contacts as standard vCards made by Android, for any contacts app
  *
  * Rules: [FORMAT_VERSION] goes up when the format changes; **never rename a stored key** (the
  * `@SerialName`s below); unknown keys are ignored and missing keys get defaults, so older files
@@ -19,6 +21,8 @@ object BackupFormat {
     const val MANIFEST_ENTRY = "manifest.json"
     const val SMS_ENTRY = "sms.jsonl"
     const val CALLS_ENTRY = "calls.jsonl"
+    const val CONTACTS_ENTRY = "contacts.jsonl"
+    const val CONTACTS_VCF_ENTRY = "contacts.vcf"
     const val FILE_PREFIX = "ArkSMS_backup_"
     const val FILE_EXTENSION = ".zip"
 
@@ -40,6 +44,8 @@ object BackupFormat {
     fun decodeSms(line: String): SmsRecord = json.decodeFromString(SmsRecord.serializer(), line)
     fun encodeCall(record: CallRecord): String = json.encodeToString(CallRecord.serializer(), record)
     fun decodeCall(line: String): CallRecord = json.decodeFromString(CallRecord.serializer(), line)
+    fun encodeContact(record: ContactRecord): String = json.encodeToString(ContactRecord.serializer(), record)
+    fun decodeContact(line: String): ContactRecord = json.decodeFromString(ContactRecord.serializer(), line)
     fun encodeManifest(m: BackupManifest): String = json.encodeToString(BackupManifest.serializer(), m)
     fun decodeManifest(text: String): BackupManifest = json.decodeFromString(BackupManifest.serializer(), text)
 
@@ -57,7 +63,7 @@ enum class BackupCategory(
     SMS("sms", "Texts", true, "texts"),
     MMS("mms", "Picture messages (MMS)", false, "picture messages"),
     CALLS("calls", "Call log", true, "calls"),
-    CONTACTS("contacts", "Contacts", false, "contacts"),
+    CONTACTS("contacts", "Contacts", true, "contacts"),
     BLOCKED("blocked", "Blocked numbers", false, "blocked numbers");
 
     /** The file in the backup zip holding this category, if it has one yet. */
@@ -65,6 +71,7 @@ enum class BackupCategory(
         get() = when (this) {
             SMS -> BackupFormat.SMS_ENTRY
             CALLS -> BackupFormat.CALLS_ENTRY
+            CONTACTS -> BackupFormat.CONTACTS_ENTRY
             else -> null
         }
 
@@ -149,3 +156,59 @@ data class CallRecord(
     @SerialName("call_screening_component_name") val callScreeningComponent: String? = null,
     @SerialName("missed_reason") val missedReason: Long? = null
 )
+
+/**
+ * One contact as the phone stores it (one "raw contact": a contact from one account), with
+ * Android's own `ContactsContract` column names as keys. Every field is optional.
+ */
+@Serializable
+data class ContactRecord(
+    @SerialName("_id") val id: Long? = null,
+    /** The account it came from (kept for information; restore puts it where Andy picks). */
+    @SerialName("account_type") val accountType: String? = null,
+    @SerialName("account_name") val accountName: String? = null,
+    @SerialName("display_name") val displayName: String? = null,
+    @SerialName("starred") val starred: Int? = null,
+    @SerialName("custom_ringtone") val customRingtone: String? = null,
+    @SerialName("send_to_voicemail") val sendToVoicemail: Int? = null,
+    /** Its details: name, numbers, emails, addresses, photo… one row each. */
+    @SerialName("data") val data: List<ContactData> = emptyList()
+)
+
+/**
+ * One detail of a contact: a row of Android's `ContactsContract.Data` table. What `data1`…
+ * `data15` mean depends on [mimetype] (for a phone number `data1` is the number, `data2` its
+ * type…). A photo's bytes go in [data15Base64].
+ */
+@Serializable
+data class ContactData(
+    @SerialName("mimetype") val mimetype: String? = null,
+    @SerialName("is_primary") val isPrimary: Int? = null,
+    @SerialName("is_super_primary") val isSuperPrimary: Int? = null,
+    @SerialName("data1") val data1: String? = null,
+    @SerialName("data2") val data2: String? = null,
+    @SerialName("data3") val data3: String? = null,
+    @SerialName("data4") val data4: String? = null,
+    @SerialName("data5") val data5: String? = null,
+    @SerialName("data6") val data6: String? = null,
+    @SerialName("data7") val data7: String? = null,
+    @SerialName("data8") val data8: String? = null,
+    @SerialName("data9") val data9: String? = null,
+    @SerialName("data10") val data10: String? = null,
+    @SerialName("data11") val data11: String? = null,
+    @SerialName("data12") val data12: String? = null,
+    @SerialName("data13") val data13: String? = null,
+    @SerialName("data14") val data14: String? = null,
+    @SerialName("data15") val data15: String? = null,
+    /** A photo (or any other binary `data15`), Base64. Full size when the phone had it. */
+    @SerialName("data15_base64") val data15Base64: String? = null
+) {
+    /** `data1`…`data14` by number (1-based), for writing them back. */
+    fun dataColumns(): List<Pair<String, String>> = listOfNotNull(
+        data1?.let { "data1" to it }, data2?.let { "data2" to it }, data3?.let { "data3" to it },
+        data4?.let { "data4" to it }, data5?.let { "data5" to it }, data6?.let { "data6" to it },
+        data7?.let { "data7" to it }, data8?.let { "data8" to it }, data9?.let { "data9" to it },
+        data10?.let { "data10" to it }, data11?.let { "data11" to it }, data12?.let { "data12" to it },
+        data13?.let { "data13" to it }, data14?.let { "data14" to it }, data15?.let { "data15" to it }
+    )
+}

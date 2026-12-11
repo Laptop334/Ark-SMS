@@ -64,11 +64,22 @@ interface BackupController {
     val state: StateFlow<BackupJobState>
     /** Starts a backup into [folder] (the saved folder's address). Ignored if a job is running. */
     fun start(folder: String, categories: Set<BackupCategory>)
-    /** Restores [file] (a backup file's address). Ignored if a job is running. */
-    fun startRestore(file: String, categories: Set<BackupCategory>)
+    /**
+     * Restores [file] (a backup file's address). New contacts go into [contactAccount]. Ignored
+     * if a job is running.
+     */
+    fun startRestore(file: String, categories: Set<BackupCategory>, contactAccount: ContactAccount? = null)
     fun cancel()
     /** Back to [BackupJobState.Idle] after Andy has seen Done, Cancelled or Failed. */
     fun clearFinished()
+}
+
+/**
+ * A place contacts can be added to: an account on the phone (Google…), or the phone itself
+ * ([type] and [name] null). [label] is what Andy sees.
+ */
+data class ContactAccount(val type: String?, val name: String?, val label: String) {
+    val isPhoneOnly get() = type == null
 }
 
 /** A backup file. [manifest] is null if the file couldn't be read. [location] is its address. */

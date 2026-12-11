@@ -55,6 +55,13 @@ class PermissionRequest(
 @Composable
 expect fun rememberBackupPermissionRequest(restore: Boolean, onResult: (granted: Boolean) -> Unit): PermissionRequest
 
+/**
+ * The places restored contacts can go: accounts on the phone that keep contacts (Google…),
+ * then "This phone only". Needs the contacts permission. Slow: call off the main thread.
+ */
+@Composable
+expect fun rememberContactAccounts(): () -> List<com.ironveil.arksms.backup.ContactAccount>
+
 /** A date and time in the phone's own format. */
 expect fun formatDateTime(millis: Long): String
 

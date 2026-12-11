@@ -20,26 +20,45 @@ class BackupRunner(
     private val isCancelled: () -> Boolean
 ) {
     sealed interface Result {
-        data class Completed(val smsCount: Int, val callCount: Int = 0) : Result
+        data class Completed(val smsCount: Int, val callCount: Int = 0, val contactCount: Int = 0) : Result
         data object Cancelled : Result
     }
+
+    /** One file in the zip: [lines] are written one after another, each followed by [separator]. */
+    class Section(
+        val entry: String,
+        val category: BackupCategory,
+        val lines: Iterator<String>,
+        /** Whether each line counts towards [category]'s progress (the `.vcf` copy doesn't). */
+        val counts: Boolean = true,
+        val separator: String = "\n"
+    )
 
     /** Texts only (the Phase 2 shape, kept for the tests). */
     fun run(manifest: BackupManifest, sms: Iterator<SmsRecord>, onProgress: (Int) -> Unit): Result =
         run(manifest, sms, null) { _, done -> onProgress(done) }
 
-    /**
-     * [manifest] goes in first (so reading a file's details is quick), then every text from
-     * [sms] into `sms.jsonl` and every call from [calls] into `calls.jsonl`. A null source means
-     * that category wasn't ticked: its file is left out. [onProgress] gets the category and the
-     * number of its items written so far after each one.
-     */
+    /** Texts and calls; a null source means that category wasn't ticked and its file is left out. */
     fun run(
         manifest: BackupManifest,
         sms: Iterator<SmsRecord>?,
         calls: Iterator<CallRecord>?,
         onProgress: (BackupCategory, Int) -> Unit
-    ): Result {
+    ): Result = run(
+        manifest,
+        listOfNotNull(
+            sms?.let { Section(BackupFormat.SMS_ENTRY, BackupCategory.SMS, it.asSequence().map(BackupFormat::encodeSms).iterator()) },
+            calls?.let { Section(BackupFormat.CALLS_ENTRY, BackupCategory.CALLS, it.asSequence().map(BackupFormat::encodeCall).iterator()) }
+        ),
+        onProgress
+    )
+
+    /**
+     * [manifest] goes in first (so reading a file's details is quick), then each of [sections]
+     * as its own file. [onProgress] gets the category and the number of its items written so
+     * far after each one.
+     */
+    fun run(manifest: BackupManifest, sections: List<Section>, onProgress: (BackupCategory, Int) -> Unit): Result {
         var finished = false
         try {
             ZipOutputStream(BufferedOutputStream(openOutput(), 64 * 1024)).use { zip ->
@@ -50,31 +69,31 @@ class BackupRunner(
                 writer.flush()
                 zip.closeEntry()
 
-                /** Writes one `.jsonl` entry; null if cancelled part-way. */
-                fun <T> section(entry: String, items: Iterator<T>?, category: BackupCategory, encode: (T) -> String): Int? {
-                    if (items == null) return 0
-                    zip.putNextEntry(ZipEntry(entry))
+                val counts = HashMap<BackupCategory, Int>()
+                for (section in sections) {
+                    zip.putNextEntry(ZipEntry(section.entry))
                     var done = 0
-                    while (items.hasNext()) {
-                        if (isCancelled()) return null
-                        writer.write(encode(items.next()))
-                        writer.write("\n")
-                        done++
-                        onProgress(category, done)
+                    while (section.lines.hasNext()) {
+                        if (isCancelled()) return Result.Cancelled
+                        writer.write(section.lines.next())
+                        writer.write(section.separator)
+                        if (section.counts) {
+                            done++
+                            onProgress(section.category, done)
+                        }
                     }
                     writer.flush()
                     zip.closeEntry()
-                    return done
+                    if (section.counts) counts[section.category] = done
                 }
-
-                val smsDone = section(BackupFormat.SMS_ENTRY, sms, BackupCategory.SMS, BackupFormat::encodeSms)
-                    ?: return Result.Cancelled
-                val callsDone = section(BackupFormat.CALLS_ENTRY, calls, BackupCategory.CALLS, BackupFormat::encodeCall)
-                    ?: return Result.Cancelled
 
                 if (isCancelled()) return Result.Cancelled
                 finished = true
-                return Result.Completed(smsDone, callsDone)
+                return Result.Completed(
+                    counts[BackupCategory.SMS] ?: 0,
+                    counts[BackupCategory.CALLS] ?: 0,
+                    counts[BackupCategory.CONTACTS] ?: 0
+                )
             }
         } finally {
             // Runs after the zip is closed: delete what was written unless it's complete

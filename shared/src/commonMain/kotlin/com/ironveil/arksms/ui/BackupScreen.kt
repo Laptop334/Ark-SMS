@@ -297,13 +297,20 @@ private fun CategoryBar(p: CategoryProgress, showSkipped: Boolean) {
         }
         if (showSkipped && p.notAllowed > 0) {
             Text(
-                "${formatCount(p.notAllowed)} voicemail entries (Android lets only the voicemail app add them)",
+                "${formatCount(p.notAllowed)} ${notAllowedText(p.category)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp)
             )
         }
     }
+}
+
+/** Why some items of a category can't be restored. */
+private fun notAllowedText(c: BackupCategory) = when (c) {
+    BackupCategory.CALLS -> "voicemail entries (Android lets only the voicemail app add them)"
+    BackupCategory.CONTACTS -> "contacts with only other apps' details, such as WhatsApp (not added)"
+    else -> "not allowed by Android"
 }
 
 @Composable
@@ -316,7 +323,10 @@ private fun DoneSummary(s: BackupJobState.Done, onFinished: () -> Unit, onSwitch
                 val items = it.category.items.replaceFirstChar { c -> c.uppercase() }
                 SummaryRow("$items added", formatCount(it.added))
                 SummaryRow(if (several) "$items already on the phone" else "Already on the phone", formatCount(it.skipped))
-                if (it.notAllowed > 0) SummaryRow("Voicemail entries not added", formatCount(it.notAllowed))
+                if (it.notAllowed > 0) SummaryRow(
+                    if (it.category == BackupCategory.CALLS) "Voicemail entries not added" else "Other apps' contacts not added",
+                    formatCount(it.notAllowed)
+                )
             }
             SummaryRow("From", s.fileName)
             SummaryRow("Time taken", formatDuration(s.tookMillis))

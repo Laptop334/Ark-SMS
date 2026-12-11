@@ -23,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,6 +35,11 @@ import com.ironveil.arksms.backup.BackupController
 import com.ironveil.arksms.backup.BackupFileInfo
 import com.ironveil.arksms.backup.BackupFolderAccess
 import com.ironveil.arksms.backup.BackupJobState
+import com.ironveil.arksms.backup.ContactAccount
+import com.ironveil.arksms.rememberContactAccounts
+import com.ironveil.arksms.ionicons.PeopleOutline
+import com.ironveil.arksms.ionicons.PersonCircleOutline
+import com.ironveil.arksms.ionicons.PhonePortraitOutline
 import com.ironveil.arksms.backup.formatBytes
 import com.ironveil.arksms.backup.formatCount
 import com.ironveil.arksms.formatDateTime
@@ -73,20 +79,30 @@ fun RestoreScreen(
     var callsDenied by rememberSaveable { mutableStateOf(false) }
     /** Keys of the ticked categories; null until the file's details are read. */
     var ticked by rememberSaveable(chosen) { mutableStateOf<List<String>?>(null) }
-    val pickFile = rememberBackupFilePicker { chosen = it; explaining = false }
+    var choosingAccount by rememberSaveable { mutableStateOf(false) }
+    /** Where new contacts go, once Andy has picked. */
+    var account by remember { mutableStateOf<ContactAccount?>(null) }
+    val pickFile = rememberBackupFilePicker { chosen = it; explaining = false; choosingAccount = false }
     val selected = BackupCategory.entries.filter { ticked?.contains(it.key) == true }.toSet()
 
     fun startRestore() {
-        chosen?.let { controller.startRestore(it, selected) }
+        chosen?.let { controller.startRestore(it, selected, account) }
         explaining = false
+        choosingAccount = false
+    }
+    /** After the account (if contacts are ticked): the default-app step for texts, or start. */
+    fun afterAccount() {
+        choosingAccount = false
+        if (BackupCategory.SMS in selected && !sms.isDefault) explaining = true else startRestore()
     }
     val permission = rememberBackupPermissionRequest(restore = true) { granted ->
-        // Texts need the default-app role (next step), calls need call-log access; notifications are optional
+        // Texts need the default-app role (a later step); calls and contacts need their
+        // permissions; notifications are optional
         callsDenied = !granted
         when {
             !granted -> {}
-            BackupCategory.SMS in selected && !sms.isDefault -> explaining = true
-            else -> startRestore()
+            BackupCategory.CONTACTS in selected -> choosingAccount = true
+            else -> afterAccount()
         }
     }
 
@@ -104,6 +120,10 @@ fun RestoreScreen(
                 onSwitchBack = if (sms.isDefault) sms.openDefaultAppsSettings else null
             )
             file == null -> FileChoice(folder, folderAccess, onChoose = { chosen = it }, onPickFile = pickFile)
+            choosingAccount -> AccountChoice(
+                onPick = { account = it; afterAccount() },
+                onBack = { choosingAccount = false }
+            )
             explaining -> Explain(
                 refused = refused,
                 onMakeDefault = {
@@ -232,6 +252,7 @@ private fun FileDetails(
         Text(
             buildString {
                 append("Only what's missing is added. Items already on the phone are skipped, and nothing on the phone is changed or deleted.")
+                if (BackupCategory.CONTACTS.key in on) append(" Ark SMS will ask to read and add contacts, then which account to add them to.")
                 if (BackupCategory.CALLS.key in on) append(" Ark SMS will ask to read and add to your call log.")
                 if (BackupCategory.SMS.key in on) append(" For texts, Ark SMS is your texting app for a moment (next screen).")
             },
@@ -241,7 +262,7 @@ private fun FileDetails(
         )
         if (callsDenied) {
             Text(
-                "Ark SMS can't restore calls without permission to read and add to your call log. If Android doesn't ask again, allow it in Settings › Apps › Ark SMS › Permissions, or untick Call log.",
+                "Ark SMS can't restore these without permission to read and add to them. If Android doesn't ask again, allow it in Settings › Apps › Ark SMS › Permissions, or untick what it can't restore.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -254,6 +275,38 @@ private fun FileDetails(
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth().height(52.dp)
     ) { Text("Choose another backup") }
+}
+
+/** Where restored contacts go: the phone's contact accounts, then "This phone only". */
+@Composable
+private fun AccountChoice(onPick: (ContactAccount) -> Unit, onBack: () -> Unit) {
+    val load = rememberContactAccounts()
+    val accounts by produceState<List<ContactAccount>?>(null) {
+        value = withContext(Dispatchers.Default) { load() }
+    }
+    Heading(Ionicons.PeopleOutline, "Where should contacts go?")
+    Text(
+        "Contacts that aren't on the phone yet are added to the account you pick. Contacts already on the phone aren't changed.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 4.dp)
+    )
+    val list = accounts
+    if (list == null) {
+        Text("Looking for accounts…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else {
+        list.forEach { a ->
+            RowCard(
+                if (a.isPhoneOnly) Ionicons.PhonePortraitOutline else Ionicons.PersonCircleOutline,
+                a.label,
+                if (a.isPhoneOnly) "Kept on this phone only; not synced anywhere"
+                else "Synced by the phone with this account, like your other contacts there"
+            ) { onPick(a) }
+        }
+    }
+    OutlinedButton(onClick = onBack, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
+        Text("Back")
+    }
 }
 
 @Composable
@@ -304,5 +357,6 @@ internal fun describe(file: BackupFileInfo): String = buildList {
     add(formatDateTime(file.createdAt))
     file.manifest?.counts?.get(BackupCategory.SMS.key)?.let { add("${formatCount(it)} texts") }
     file.manifest?.counts?.get(BackupCategory.CALLS.key)?.let { add("${formatCount(it)} calls") }
+    file.manifest?.counts?.get(BackupCategory.CONTACTS.key)?.let { add("${formatCount(it)} contacts") }
     add(formatBytes(file.sizeBytes))
 }.joinToString(" · ")

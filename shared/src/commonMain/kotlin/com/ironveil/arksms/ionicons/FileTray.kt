@@ -1,0 +1,24 @@
+// Generated from Ionicons 8.0.13 (MIT licence, https://ionic.io/ionicons): file-tray.svg and file-tray-outline.svg.
+// Don't edit by hand; regenerate with the converter instead.
+package com.ironveil.arksms.ionicons
+
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+
+/** Ionicons `file-tray`. */
+val Ionicons.FileTray: ImageVector by lazy {
+  ionIcon(
+    "file-tray",
+    IonPart("m479.66 268.7-32-151.81C441.48 83.77 417.68 64 384 64H128c-16.8 0-31 4.69-42.1 13.94s-18.37 22.31-21.58 38.89l-32 151.87A16.7 16.7 0 0 0 32 272v112a64 64 0 0 0 64 64h320a64 64 0 0 0 64-64V272a16.7 16.7 0 0 0-.34-3.3m-384-145.4v-.28c3.55-18.43 13.81-27 32.29-27H384c18.61 0 28.87 8.55 32.27 26.91 0 .13.05.26.07.39l26.93 127.88a4 4 0 0 1-3.92 4.82H320a15.92 15.92 0 0 0-16 15.82 48 48 0 1 1-96 0A15.92 15.92 0 0 0 192 256H72.65a4 4 0 0 1-3.92-4.82Z")
+  )
+}
+
+/** Ionicons `file-tray-outline`. */
+val Ionicons.FileTrayOutline: ImageVector by lazy {
+  ionIcon(
+    "file-tray-outline",
+    IonPart("M384 80H128c-26 0-43 14-48 40L48 272v112a48.14 48.14 0 0 0 48 48h320a48.14 48.14 0 0 0 48-48V272l-32-152c-5-27-23-40-48-40Z", fill = false, stroke = 32f, join = StrokeJoin.Round),
+    IonPart("M48 272h144M320 272h144M192 272a64 64 0 0 0 128 0", fill = false, stroke = 32f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+  )
+}

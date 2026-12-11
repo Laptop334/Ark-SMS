@@ -1,0 +1,24 @@
+// Generated from Ionicons 8.0.13 (MIT licence, https://ionic.io/ionicons): transgender.svg and transgender-outline.svg.
+// Don't edit by hand; regenerate with the converter instead.
+package com.ironveil.arksms.ionicons
+
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+
+/** Ionicons `transgender`. */
+val Ionicons.Transgender: ImageVector by lazy {
+  ionIcon(
+    "transgender",
+    IonPart("M458 32h-68a22 22 0 0 0 0 44h14.89l-59.57 59.57a149.69 149.69 0 0 0-178.64 0l-7.57-7.57 26.45-26.44a22 22 0 0 0-31.12-31.12L128 96.89 107.11 76H122a22 22 0 0 0 0-44H54a22 22 0 0 0-22 22v68a22 22 0 0 0 44 0v-14.89L96.89 128l-26.42 26.42a22 22 0 1 0 31.11 31.11L128 159.11l7.57 7.57A149.2 149.2 0 0 0 106 256c0 82.71 67.29 150 150 150a149.2 149.2 0 0 0 89.46-29.67L369 399.9l-26.54 26.54a22 22 0 0 0 31.12 31.12l26.49-26.5 42.37 42.48a22 22 0 0 0 31.16-31.08L431.17 400l26.39-26.39a22 22 0 0 0-31.12-31.12l-26.35 26.35-23.55-23.62a149.68 149.68 0 0 0-.11-178.49L436 107.11V122a22 22 0 0 0 44 0V54a22 22 0 0 0-22-22M150 256a106 106 0 1 1 106 106 106.12 106.12 0 0 1-106-106")
+  )
+}
+
+/** Ionicons `transgender-outline`. */
+val Ionicons.TransgenderOutline: ImageVector by lazy {
+  ionIcon(
+    "transgender-outline",
+    IonPart("M128 256A128 128 0 1 0 384 256A128 128 0 1 0 128 256Z", fill = false, stroke = 32f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    IonPart("m448 352-96 96M176 80l-95.98 95.98M464 128V48h-80M48 128V48h80M464 48 346.5 165.5M48 48l117.49 117.49M464 464 346.65 346.37", fill = false, stroke = 32f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+  )
+}

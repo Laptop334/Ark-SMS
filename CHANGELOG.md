@@ -3,6 +3,28 @@
 Every version of the app, newest first. The version number is set in `version.properties`.
 Ark SMS has no database; settings only.
 
+## 1.0.0 (build 11) - 2026-12-12
+
+First release. Everything in 0.1.0 to 0.1.9, in one place:
+
+- **Back up** texts, picture messages (MMS, with their pictures, videos and audio, and group
+  chats), the call log, contacts (with photos) and blocked numbers into one zip file, saved
+  only in the folder you pick. A progress ring and a bar per category, time left, Cancel (a
+  cancelled backup leaves no half-made file), and a done summary. Blocked numbers need Ark SMS
+  to be the texting app for a moment; "Back up without blocked numbers" skips that.
+- **Restore** from a backup in the folder or any file you pick. Only what's missing is added:
+  nothing on the phone is changed or deleted, and restoring twice adds nothing. Contacts go to
+  the account you pick (asked only when some would be added). Texts, picture messages and
+  blocked numbers need Ark SMS to be the texting app for a moment; Switch back afterwards.
+- **While Ark SMS is the texting app**, every text and picture message that arrives is saved
+  and notified. Ark SMS never sends a message.
+- **Home:** Back up now, Restore, backup folder, last backup and the backup files. **Settings:**
+  theme, accent, AMOLED, Keep screen on (on by default). **About** shows the version.
+- **Private:** no internet permission, no analytics, Android's automatic Google backup off.
+- **Known:** in testing, deleting a message in Google Messages also deleted the text or picture
+  message with the same number in Android's message store. The restore done screen says to keep
+  the backup: restoring it again brings back what went missing.
+
 ## 0.1.9 (build 10) - 2026-12-12
 
 Fixes from the Phase 8 emulator test.

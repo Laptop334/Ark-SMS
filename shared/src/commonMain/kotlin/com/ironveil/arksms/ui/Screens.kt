@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ironveil.arksms.AppInfo
+import com.ironveil.arksms.rememberAppVersion
 import com.ironveil.arksms.data.AppSettings
 import com.ironveil.arksms.data.SettingsState
 import com.ironveil.arksms.data.ThemeMode
@@ -60,6 +61,13 @@ fun AboutScreen() {
             Text(AppInfo.NAME, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
             Text(
                 "Backs up and restores your texts, picture messages, call log, blocked numbers and contacts. Everything stays on your phone: Ark SMS never goes online. Backups are saved only where you choose.",
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            val version = rememberAppVersion()
+            if (version.isNotEmpty()) Text(
+                version,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp)
             )
         }

@@ -531,25 +531,7 @@ class BackupService : Service() {
 
     /** Adds the missing contacts into the chosen account. Null if cancelled while reading the phone's. */
     private fun restoreContacts(uri: Uri, progress: Progress, accountType: String?, accountName: String?): Restorer.Result? {
-        // Every contact already on the phone: its name alone, and name + each number or email
-        val existing = HashSet<Long>()
-        contentResolver.query(
-            ContactsContract.Data.CONTENT_URI,
-            arrayOf(ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1, ContactsContract.Data.DISPLAY_NAME),
-            "${ContactsContract.Data.MIMETYPE} IN (?, ?, ?)",
-            arrayOf(ContactMatching.NAME, ContactMatching.PHONE, ContactMatching.EMAIL),
-            null
-        )?.use { c ->
-            while (c.moveToNext()) {
-                if (BackupJobs.cancelRequested) return null
-                val name = c.getStringOrNull(2)
-                existing += ContactMatching.nameKey(name)
-                when (c.getStringOrNull(0)) {
-                    ContactMatching.PHONE -> existing += ContactMatching.phoneKey(name, c.getStringOrNull(1))
-                    ContactMatching.EMAIL -> existing += ContactMatching.emailKey(name, c.getStringOrNull(1))
-                }
-            }
-        } ?: error("couldn't read the contacts on this phone")
+        val existing = existingContactKeys(contentResolver) { BackupJobs.cancelRequested } ?: return null
 
         val restorer = contactRestorer(
             existingKeys = existing,

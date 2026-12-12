@@ -37,6 +37,7 @@ import com.ironveil.arksms.backup.BackupFolderAccess
 import com.ironveil.arksms.backup.BackupJobState
 import com.ironveil.arksms.backup.ContactAccount
 import com.ironveil.arksms.rememberContactAccounts
+import com.ironveil.arksms.rememberContactsMissingCheck
 import com.ironveil.arksms.rememberCanBlockNumbers
 import com.ironveil.arksms.ionicons.PeopleOutline
 import com.ironveil.arksms.ionicons.PersonCircleOutline
@@ -81,6 +82,9 @@ fun RestoreScreen(
     /** Keys of the ticked categories; null until the file's details are read. */
     var ticked by rememberSaveable(chosen) { mutableStateOf<List<String>?>(null) }
     var choosingAccount by rememberSaveable { mutableStateOf(false) }
+    /** Checking whether the backup has any contact the phone lacks, before asking where they go. */
+    var checkingContacts by rememberSaveable { mutableStateOf(false) }
+    val contactsMissing = rememberContactsMissingCheck()
     /** Where new contacts go, once Andy has picked. */
     var account by remember { mutableStateOf<ContactAccount?>(null) }
     val pickFile = rememberBackupFilePicker { chosen = it; explaining = false; choosingAccount = false }
@@ -103,9 +107,16 @@ fun RestoreScreen(
         callsDenied = !granted
         when {
             !granted -> {}
-            BackupCategory.CONTACTS in selected -> choosingAccount = true
+            BackupCategory.CONTACTS in selected -> checkingContacts = true
             else -> afterAccount()
         }
+    }
+    if (checkingContacts) LaunchedEffect(Unit) {
+        val file = chosen
+        // Only ask where contacts go when at least one would be added
+        val missing = file == null || withContext(Dispatchers.Default) { contactsMissing(file) }
+        checkingContacts = false
+        if (missing) choosingAccount = true else afterAccount()
     }
 
     Column(
@@ -122,6 +133,7 @@ fun RestoreScreen(
                 onSwitchBack = if (sms.isDefault) sms.openDefaultAppsSettings else null
             )
             file == null -> FileChoice(folder, folderAccess, onChoose = { chosen = it }, onPickFile = pickFile)
+            checkingContacts -> Heading(Ionicons.PeopleOutline, "Checking contacts…")
             choosingAccount -> AccountChoice(
                 onPick = { account = it; afterAccount() },
                 onBack = { choosingAccount = false }
@@ -322,7 +334,7 @@ private fun AccountChoice(onPick: (ContactAccount) -> Unit, onBack: () -> Unit) 
 /**
  * Why Ark SMS asks to be the default texting app ([purpose]), what happens meanwhile, and the
  * button that asks Android. Used by restores and by backups of blocked numbers. [extra] adds
- * buttons under the request (for example "Back up without blocked numbers" after a refusal).
+ * buttons under the request (for example "Back up without blocked numbers").
  */
 @Composable
 internal fun Explain(
@@ -356,8 +368,8 @@ internal fun Explain(
         OutlinedButton(onClick = onOpenSettings, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Text("Open Default apps")
         }
-        extra()
     }
+    extra()
     OutlinedButton(onClick = onBack, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
         Text("Back")
     }

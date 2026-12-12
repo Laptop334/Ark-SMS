@@ -72,4 +72,22 @@ class ContactMatchingTest {
         val whatsApp = ContactRecord(data = listOf(ContactData(mimetype = "vnd.android.cursor.item/vnd.com.whatsapp.profile", data1 = "x")))
         assertNull(ContactMatching.forRestore(whatsApp))
     }
+
+    @Test
+    fun anyMissingIsFalseWhenEveryContactIsAlreadyOnThePhone() {
+        val onPhone = ContactMatching.rememberKeys(jose).toSet()
+        assertEquals(false, ContactMatching.anyMissing(listOf(jose).iterator(), onPhone))
+        // Other apps' contacts can't be restored, so they don't count as missing
+        val whatsApp = ContactRecord(data = listOf(ContactData(mimetype = "vnd.android.cursor.item/vnd.com.whatsapp.profile", data1 = "x")))
+        assertEquals(false, ContactMatching.anyMissing(listOf(jose, whatsApp).iterator(), onPhone))
+        assertEquals(false, ContactMatching.anyMissing(emptyList<ContactRecord>().iterator(), emptySet()))
+    }
+
+    @Test
+    fun anyMissingIsTrueWhenOneContactIsNew() {
+        val onPhone = ContactMatching.rememberKeys(jose).toSet()
+        val ana = ContactRecord(displayName = "Ana", data = listOf(ContactData(mimetype = PHONE, data1 = "555-0199")))
+        assertTrue(ContactMatching.anyMissing(listOf(jose, ana).iterator(), onPhone))
+        assertTrue(ContactMatching.anyMissing(listOf(jose).iterator(), emptySet()))
+    }
 }

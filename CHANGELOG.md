@@ -3,6 +3,22 @@
 Every version of the app, newest first. The version number is set in `version.properties`.
 Ark SMS has no database; settings only.
 
+## 0.1.9 (build 10) - 2026-12-12
+
+Fixes from the Phase 8 emulator test.
+
+- Restore done screen: a "Keep this backup" note after texts or picture messages are added.
+  In testing, deleting a message in Google Messages also deleted the text or picture message
+  that has the same number in Android's message store (Google Messages does this itself; adding
+  message ids didn't change it). Restoring the same file again brings it back.
+- Backup: "Back up without blocked numbers" now shows on the "needs to be your texting app"
+  screen straight away, not only after Android refused.
+- Backup: the permission notes name only what's still needed ("texts, call log and contacts").
+- Restore: "Where should contacts go?" is skipped when every contact in the backup is already on
+  the phone.
+- Ark SMS's own launcher icon: a white boat on the green accent.
+- About shows the version and build.
+
 ## 0.1.6 (build 7) - 2026-12-12
 
 - Back up picture messages (MMS): `mms.jsonl` (every message with its addresses, text and who

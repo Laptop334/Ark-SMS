@@ -180,9 +180,9 @@ private fun Checklist(
             onOpenSettings = sms.openDefaultAppsSettings,
             onBack = { explaining = false },
             extra = {
-                OutlinedButton(
+                // Skip blocked numbers instead of switching the texting app
+                if ((chosen - BackupCategory.BLOCKED).isNotEmpty()) OutlinedButton(
                     onClick = { start(chosen - BackupCategory.BLOCKED) },
-                    enabled = (chosen - BackupCategory.BLOCKED).isNotEmpty(),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().height(52.dp)
                 ) { Text("Back up without blocked numbers") }
@@ -246,8 +246,10 @@ private fun Checklist(
         }
     }
 
-    if (chosen.isNotEmpty() && !permission.granted(chosen)) {
-        val what = (chosen - BackupCategory.BLOCKED).joinToString(" and ") { if (it == BackupCategory.CALLS) "call log" else it.items }
+    // Only what still needs permission (blocked numbers need the texting app role instead)
+    val missing = chosen.filter { it != BackupCategory.BLOCKED && !permission.granted(setOf(it)) }.toSet()
+    if (missing.isNotEmpty()) {
+        val what = permissionNames(missing)
         Text(
             if (denied) "Ark SMS can't back up without permission to read your $what. If Android doesn't ask again, allow it in Settings › Apps › Ark SMS › Permissions."
             else "Ark SMS will ask to read your $what. It only reads: nothing on the phone is changed. It also asks to show a progress notification.",
@@ -393,6 +395,19 @@ private fun DoneSummary(s: BackupJobState.Done, onFinished: () -> Unit, onSwitch
             SummaryRow("From", s.fileName)
             SummaryRow("Time taken", formatDuration(s.tookMillis))
         }
+        if (s.categories.any { (it.category == BackupCategory.SMS || it.category == BackupCategory.MMS) && it.added > 0 }) {
+            // Phase 9 finding: Google Messages deletes the text and the picture message that share an _id
+            AppCard {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Keep this backup", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "In testing, deleting a restored message in Google Messages also deleted a different one (a text and a picture message). If a message goes missing, restore this file again: only what's missing is added.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
         SwitchBackOrDone(onFinished, onSwitchBack)
     } else {
         Heading(Ionicons.CheckmarkCircle, "Backup done")
@@ -476,5 +491,22 @@ internal fun BigButton(text: String, icon: ImageVector?, enabled: Boolean = true
     ) {
         if (icon != null) Icon(icon, null, modifier = Modifier.size(20.dp).padding(end = 0.dp))
         Text(text, modifier = Modifier.padding(start = if (icon != null) 8.dp else 0.dp))
+    }
+}
+
+/**
+ * What Ark SMS asks to read for [categories], as a list for a sentence: "texts, call log and
+ * contacts". Texts and picture messages share one permission, so they're named once.
+ */
+internal fun permissionNames(categories: Set<BackupCategory>): String {
+    val names = buildList {
+        if (BackupCategory.SMS in categories || BackupCategory.MMS in categories) add("texts")
+        if (BackupCategory.CALLS in categories) add("call log")
+        if (BackupCategory.CONTACTS in categories) add("contacts")
+    }
+    return when (names.size) {
+        0 -> ""
+        1 -> names[0]
+        else -> names.dropLast(1).joinToString(", ") + " and " + names.last()
     }
 }

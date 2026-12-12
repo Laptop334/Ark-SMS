@@ -86,3 +86,15 @@ expect fun rememberDefaultSmsAppState(): DefaultSmsAppState
 /** Android's file picker for a backup zip saved anywhere; [onPicked] gets the file's address. */
 @Composable
 expect fun rememberBackupFilePicker(onPicked: (String) -> Unit): () -> Unit
+
+/**
+ * Whether restoring a backup file would add any contact, so the "Where should contacts go?"
+ * question is skipped when there's nothing to add. Needs the contacts permission. Slow: call
+ * off the main thread. Answers yes when it can't tell.
+ */
+@Composable
+expect fun rememberContactsMissingCheck(): (file: String) -> Boolean
+
+/** The installed version for About, like "Version 0.1.9 (build 10)". */
+@Composable
+expect fun rememberAppVersion(): String

@@ -306,3 +306,20 @@ actual fun rememberBackupFilePicker(onPicked: (String) -> Unit): () -> Unit {
     }
     return { launcher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
 }
+
+@Composable
+actual fun rememberContactsMissingCheck(): (file: String) -> Boolean {
+    val context = LocalContext.current.applicationContext
+    return remember { { file -> com.ironveil.arksms.backup.backupHasMissingContacts(context, file) } }
+}
+
+@Composable
+actual fun rememberAppVersion(): String {
+    val context = LocalContext.current
+    return remember {
+        runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            "Version ${info.versionName} (build ${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)})"
+        }.getOrDefault("")
+    }
+}

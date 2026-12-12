@@ -69,4 +69,17 @@ object ContactMatching {
         val kept = c.data.filter { it.mimetype in RESTORED_KINDS }
         return if (kept.isEmpty()) null else c.copy(id = null, data = kept)
     }
+
+    /**
+     * Whether a restore of [contacts] would add any: one that can be restored and isn't on the
+     * phone yet ([existingKeys]). Stops at the first one, so a backup full of new contacts
+     * answers at once.
+     */
+    fun anyMissing(contacts: Iterator<ContactRecord>, existingKeys: Set<Long>): Boolean {
+        for (c in contacts) {
+            val restorable = forRestore(c) ?: continue
+            if (keys(restorable).none { it in existingKeys }) return true
+        }
+        return false
+    }
 }

@@ -72,3 +72,9 @@ actual fun rememberDefaultSmsAppState() = DefaultSmsAppState(false, { it(false) 
 
 @Composable
 actual fun rememberBackupFilePicker(onPicked: (String) -> Unit): () -> Unit = {}
+
+@Composable
+actual fun rememberContactsMissingCheck(): (file: String) -> Boolean = { true }
+
+@Composable
+actual fun rememberAppVersion(): String = ""

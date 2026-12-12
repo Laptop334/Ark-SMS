@@ -3,6 +3,17 @@
 Every version of the app, newest first. The version number is set in `version.properties`.
 Ark SMS has no database; settings only.
 
+## 0.1.6 (build 7) - 2026-12-12
+
+- Back up picture messages (MMS): `mms.jsonl` (every message with its addresses, text and who
+  was in the conversation) followed by `mms/parts/<id>_<n>` (the pictures, videos and audio).
+  The backup done screen shows how many files were saved.
+- Restore picture messages: only messages not on the phone yet are added (same box, time to the
+  second, addresses, text and attachment kinds). Group messages come back into the same group
+  chat. Messages still waiting to be sent aren't restored (Ark SMS never sends). Needs the
+  default texting app, like texts.
+- Home's Back up now card no longer says picture messages come later.
+
 ## 0.1.5 (build 6) - 2026-12-11
 
 - Back up blocked numbers into `blocked.jsonl`. Android lets only the default texting app read

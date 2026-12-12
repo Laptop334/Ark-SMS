@@ -94,7 +94,7 @@ fun RestoreScreen(
     /** After the account (if contacts are ticked): the default-app step for texts, or start. */
     fun afterAccount() {
         choosingAccount = false
-        val needsRole = BackupCategory.SMS in selected || BackupCategory.BLOCKED in selected
+        val needsRole = BackupCategory.SMS in selected || BackupCategory.MMS in selected || BackupCategory.BLOCKED in selected
         if (needsRole && !sms.isDefault) explaining = true else startRestore()
     }
     val permission = rememberBackupPermissionRequest(restore = true) { granted ->
@@ -127,7 +127,7 @@ fun RestoreScreen(
                 onBack = { choosingAccount = false }
             )
             explaining -> Explain(
-                purpose = "Android only lets the default texting app add texts and blocked numbers to the phone, so Ark SMS asks to be it while it restores.",
+                purpose = "Android only lets the default texting app add texts, picture messages and blocked numbers to the phone, so Ark SMS asks to be it while it restores.",
                 whenDone = "When the restore is done, tap Switch back and pick your usual texting app again.",
                 refused = refused,
                 onMakeDefault = {
@@ -262,8 +262,8 @@ private fun FileDetails(
                 append("Only what's missing is added. Items already on the phone are skipped, and nothing on the phone is changed or deleted.")
                 if (BackupCategory.CONTACTS.key in on) append(" Ark SMS will ask to read and add contacts, then which account to add them to.")
                 if (BackupCategory.CALLS.key in on) append(" Ark SMS will ask to read and add to your call log.")
-                if (BackupCategory.SMS.key in on || BackupCategory.BLOCKED.key in on) {
-                    append(" For texts and blocked numbers, Ark SMS is your texting app for a moment.")
+                if (BackupCategory.SMS.key in on || BackupCategory.MMS.key in on || BackupCategory.BLOCKED.key in on) {
+                    append(" For texts, picture messages and blocked numbers, Ark SMS is your texting app for a moment.")
                 }
             },
             style = MaterialTheme.typography.bodySmall,
@@ -380,6 +380,7 @@ private fun RowCard(icon: ImageVector, title: String, subtitle: String, onClick:
 internal fun describe(file: BackupFileInfo): String = buildList {
     add(formatDateTime(file.createdAt))
     file.manifest?.counts?.get(BackupCategory.SMS.key)?.let { add("${formatCount(it)} texts") }
+    file.manifest?.counts?.get(BackupCategory.MMS.key)?.let { add("${formatCount(it)} picture messages") }
     file.manifest?.counts?.get(BackupCategory.CALLS.key)?.let { add("${formatCount(it)} calls") }
     file.manifest?.counts?.get(BackupCategory.CONTACTS.key)?.let { add("${formatCount(it)} contacts") }
     file.manifest?.counts?.get(BackupCategory.BLOCKED.key)?.let { add("${formatCount(it)} blocked") }

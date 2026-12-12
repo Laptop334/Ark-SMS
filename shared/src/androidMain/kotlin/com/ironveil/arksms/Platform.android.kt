@@ -157,7 +157,7 @@ actual fun rememberBackupPermissionRequest(restore: Boolean, onResult: (granted:
     val currentOnResult by rememberUpdatedState(onResult)
     fun has(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
     fun needed(categories: Set<BackupCategory>) = buildList {
-        if (BackupCategory.SMS in categories && !restore) add(Manifest.permission.READ_SMS)
+        if ((BackupCategory.SMS in categories || BackupCategory.MMS in categories) && !restore) add(Manifest.permission.READ_SMS)
         if (BackupCategory.CALLS in categories) {
             add(Manifest.permission.READ_CALL_LOG)
             if (restore) add(Manifest.permission.WRITE_CALL_LOG)

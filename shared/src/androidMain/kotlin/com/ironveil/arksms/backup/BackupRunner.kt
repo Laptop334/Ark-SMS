@@ -3,6 +3,7 @@ package com.ironveil.arksms.backup
 import java.io.BufferedOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -24,7 +25,10 @@ class BackupRunner(
             val smsCount: Int,
             val callCount: Int = 0,
             val contactCount: Int = 0,
-            val blockedCount: Int = 0
+            val blockedCount: Int = 0,
+            val mmsCount: Int = 0,
+            /** Pictures, videos and audio files saved with the picture messages. */
+            val mmsFileCount: Int = 0
         ) : Result
         data object Cancelled : Result
     }
@@ -36,8 +40,17 @@ class BackupRunner(
         val lines: Iterator<String>,
         /** Whether each line counts towards [category]'s progress (the `.vcf` copy doesn't). */
         val counts: Boolean = true,
-        val separator: String = "\n"
+        val separator: String = "\n",
+        /**
+         * Binary files written after the lines (picture-message attachments): one list per item,
+         * in the same order as [lines]. Asked for only once every line is written. When set, an
+         * item counts as done once its files are written, not when its line is.
+         */
+        val files: (() -> Iterator<List<FileEntry>>)? = null
     )
+
+    /** One binary file in the zip. [open] gives its bytes, or null if it's gone (an empty file is written). */
+    class FileEntry(val name: String, val open: () -> InputStream?)
 
     /** Texts only (the Phase 2 shape, kept for the tests). */
     fun run(manifest: BackupManifest, sms: Iterator<SmsRecord>, onProgress: (Int) -> Unit): Result =
@@ -75,20 +88,38 @@ class BackupRunner(
                 zip.closeEntry()
 
                 val counts = HashMap<BackupCategory, Int>()
+                var fileCount = 0
                 for (section in sections) {
                     zip.putNextEntry(ZipEntry(section.entry))
                     var done = 0
+                    val countLines = section.counts && section.files == null
                     while (section.lines.hasNext()) {
                         if (isCancelled()) return Result.Cancelled
                         writer.write(section.lines.next())
                         writer.write(section.separator)
-                        if (section.counts) {
+                        if (countLines) {
                             done++
                             onProgress(section.category, done)
                         }
                     }
                     writer.flush()
                     zip.closeEntry()
+                    section.files?.let { groups ->
+                        // Pictures and videos are already compressed: store them quickly
+                        zip.setLevel(Deflater.BEST_SPEED)
+                        for (group in groups()) {
+                            for (file in group) {
+                                if (isCancelled()) return Result.Cancelled
+                                zip.putNextEntry(ZipEntry(file.name))
+                                file.open()?.use { it.copyTo(zip, 64 * 1024) }
+                                zip.closeEntry()
+                                fileCount++
+                            }
+                            done++
+                            onProgress(section.category, done)
+                        }
+                        zip.setLevel(Deflater.DEFAULT_COMPRESSION)
+                    }
                     if (section.counts) counts[section.category] = done
                 }
 
@@ -98,7 +129,9 @@ class BackupRunner(
                     counts[BackupCategory.SMS] ?: 0,
                     counts[BackupCategory.CALLS] ?: 0,
                     counts[BackupCategory.CONTACTS] ?: 0,
-                    counts[BackupCategory.BLOCKED] ?: 0
+                    counts[BackupCategory.BLOCKED] ?: 0,
+                    counts[BackupCategory.MMS] ?: 0,
+                    fileCount
                 )
             }
         } finally {

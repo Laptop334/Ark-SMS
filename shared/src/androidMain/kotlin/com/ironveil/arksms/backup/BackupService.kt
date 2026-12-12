@@ -126,6 +126,8 @@ class BackupService : Service() {
                             "Ark SMS isn't allowed to read your ${current.items}. Allow it in Settings › Apps › Ark SMS › Permissions."
                         current == BackupCategory.SMS ->
                             "Android didn't let Ark SMS write texts. Ark SMS must be the default texting app while it restores."
+                        current == BackupCategory.MMS ->
+                            "Android didn't let Ark SMS write picture messages. Ark SMS must be the default texting app while it restores."
                         current == BackupCategory.BLOCKED ->
                             "Android didn't let Ark SMS add blocked numbers. Ark SMS must be the default texting app while it restores."
                         else ->
@@ -173,6 +175,13 @@ class BackupService : Service() {
                 (SmsReader.query(contentResolver) ?: return BackupJobState.Failed("Couldn't read the texts on this phone."))
                     .also { open += it }
             } else null
+            onCategory(BackupCategory.MMS)
+            val mms = if (BackupCategory.MMS in categories) {
+                MmsReader(contentResolver).also {
+                    open += it
+                    if (!it.ok) return BackupJobState.Failed("Couldn't read the picture messages on this phone.")
+                }
+            } else null
             onCategory(BackupCategory.CALLS)
             val callCursor = if (BackupCategory.CALLS in categories) {
                 (CallLogReader.query(contentResolver) ?: return BackupJobState.Failed("Couldn't read the call log on this phone."))
@@ -196,6 +205,7 @@ class BackupService : Service() {
 
             val totals = buildMap {
                 smsCursor?.let { put(BackupCategory.SMS, it.count) }
+                mms?.let { put(BackupCategory.MMS, it.count) }
                 callCursor?.let { put(BackupCategory.CALLS, it.count) }
                 contacts?.let { put(BackupCategory.CONTACTS, it.count) }
                 blockedCursor?.let { put(BackupCategory.BLOCKED, it.count) }
@@ -216,6 +226,14 @@ class BackupService : Service() {
             val sections = buildList {
                 smsCursor?.let {
                     add(BackupRunner.Section(BackupFormat.SMS_ENTRY, BackupCategory.SMS, SmsReader.iterator(it).asSequence().map(BackupFormat::encodeSms).iterator()))
+                }
+                mms?.let { reader ->
+                    // The messages first, then their pictures and videos in the same order
+                    add(BackupRunner.Section(
+                        BackupFormat.MMS_ENTRY, BackupCategory.MMS,
+                        reader.iterator().asSequence().map(BackupFormat::encodeMms).iterator(),
+                        files = { reader.files.asSequence().map { group -> group.map { f -> BackupRunner.FileEntry(f.entry, f::open) } }.iterator() }
+                    ))
                 }
                 callCursor?.let {
                     add(BackupRunner.Section(BackupFormat.CALLS_ENTRY, BackupCategory.CALLS, CallLogReader.iterator(it).asSequence().map(BackupFormat::encodeCall).iterator()))
@@ -242,9 +260,10 @@ class BackupService : Service() {
                             BackupCategory.CALLS -> result.callCount
                             BackupCategory.CONTACTS -> result.contactCount
                             BackupCategory.BLOCKED -> result.blockedCount
+                            BackupCategory.MMS -> result.mmsCount
                             else -> result.smsCount
                         }
-                        CategoryProgress(category, done, maxOf(total, done))
+                        CategoryProgress(category, done, maxOf(total, done), files = if (category == BackupCategory.MMS) result.mmsFileCount else 0)
                     },
                     tookMillis = SystemClock.elapsedRealtime() - started
                 )
@@ -265,8 +284,8 @@ class BackupService : Service() {
     ): BackupJobState {
         val started = SystemClock.elapsedRealtime()
         val kind = JobKind.RESTORE
-        if ((BackupCategory.SMS in chosen || BackupCategory.BLOCKED in chosen) && !DefaultSmsApp.isDefault(this)) {
-            return BackupJobState.Failed("Ark SMS must be the default texting app to restore texts and blocked numbers. Start the restore again and allow it.", kind)
+        if ((BackupCategory.SMS in chosen || BackupCategory.MMS in chosen || BackupCategory.BLOCKED in chosen) && !DefaultSmsApp.isDefault(this)) {
+            return BackupJobState.Failed("Ark SMS must be the default texting app to restore texts, picture messages and blocked numbers. Start the restore again and allow it.", kind)
         }
         val uri = Uri.parse(file)
         val fileName = DocumentFile.fromSingleUri(this, uri)?.name ?: "backup"
@@ -288,7 +307,7 @@ class BackupService : Service() {
                 BackupCategory.CALLS -> restoreCalls(uri, progress)
                 BackupCategory.CONTACTS -> restoreContacts(uri, progress, accountType, accountName)
                 BackupCategory.BLOCKED -> restoreBlocked(uri, progress)
-                else -> continue
+                BackupCategory.MMS -> restoreMms(uri, progress)
             } ?: return BackupJobState.Cancelled(kind, progress.categories())
             progress.set(category, result.read, result.skipped, result.notAllowed)
             if (result is Restorer.Result.Stopped) {
@@ -380,6 +399,99 @@ class BackupService : Service() {
                 restorer.run(calls) { read, skipped, notAllowed -> progress.update(BackupCategory.CALLS, read, skipped, notAllowed) }
             }
         } ?: error("Ark SMS can't open this backup file")
+    }
+
+    /** Adds the missing picture messages. Null if cancelled while reading what's on the phone. */
+    private fun restoreMms(uri: Uri, progress: Progress): Restorer.Result? {
+        // Every picture message already on the phone, as small keys (read only). Text and
+        // attachment kinds come from one pass over all parts; addresses one message at a time.
+        val texts = HashMap<Long, MutableList<MmsPartRecord>>()
+        contentResolver.query(Uri.parse("content://mms/part"), arrayOf("mid", "ct", "text"), null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                if (BackupJobs.cancelRequested) return null
+                val mid = c.getLongOrNull(0) ?: continue
+                val ct = c.getStringOrNull(1)
+                val text = if (ct.equals("text/plain", ignoreCase = true)) c.getStringOrNull(2) else null
+                texts.getOrPut(mid) { ArrayList(2) } += MmsPartRecord(contentType = ct, text = text)
+            }
+        } ?: error("couldn't read the picture messages on this phone")
+        val existing = HashSet<Long>()
+        contentResolver.query(Telephony.Mms.CONTENT_URI, arrayOf("_id", "msg_box", "date"), null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                if (BackupJobs.cancelRequested) return null
+                val id = c.getLong(0)
+                val addresses = contentResolver.query(Uri.parse("content://mms/$id/addr"), arrayOf("address"), null, null, null)
+                    ?.use { a -> buildList { while (a.moveToNext()) add(a.getStringOrNull(0)) } } ?: emptyList()
+                val parts = texts.remove(id) ?: emptyList<MmsPartRecord>()
+                existing += MmsMatching.key(
+                    c.getLongOrNull(1)?.toInt(), c.getLongOrNull(2), addresses,
+                    MmsMatching.text(parts), MmsMatching.attachmentKinds(parts)
+                )
+            }
+        } ?: error("couldn't read the picture messages on this phone")
+        texts.clear()
+        val columns = contentResolver.query(Telephony.Mms.CONTENT_URI, null, "0", null, null)?.use { it.columnNames.toSet() } ?: emptySet()
+
+        var files = 0
+        val result = contentResolver.openInputStream(uri)?.use { second ->
+            BackupFileReader(second).use { attachments ->
+                val restorer = mmsRestorer(
+                    existingKeys = existing,
+                    insert = { batch -> batch.forEach { files += insertMms(it, columns, attachments) } },
+                    stopReason = {
+                        when {
+                            BackupJobs.cancelRequested -> "cancelled"
+                            !DefaultSmsApp.isDefault(this) -> "not default"
+                            else -> null
+                        }
+                    }
+                )
+                contentResolver.openInputStream(uri)?.use { input ->
+                    readBackupMms(input) { messages ->
+                        restorer.run(messages) { read, skipped, notAllowed -> progress.update(BackupCategory.MMS, read, skipped, notAllowed) }
+                    }
+                }
+            }
+        } ?: error("Ark SMS can't open this backup file")
+        progress.setFiles(BackupCategory.MMS, files)
+        return result
+    }
+
+    /**
+     * Writes one picture message: the message, its addresses, then its parts with their bytes
+     * from [attachments]. If Android refuses part of it, the half-written message Ark SMS just
+     * added is taken out again, so no broken message is left; returns the attachments added.
+     */
+    private fun insertMms(m: MmsRecord, columns: Set<String>, attachments: BackupFileReader): Int {
+        val threadId = Telephony.Threads.getOrCreateThreadId(this, MmsMatching.conversationMembers(m).toSet())
+        val values = contentValues(MmsMatching.insertValues(m).filterKeys { columns.isEmpty() || it in columns }).apply {
+            put(Telephony.Mms.THREAD_ID, threadId)
+        }
+        val uri = contentResolver.insert(Telephony.Mms.CONTENT_URI, values) ?: error("the message store refused a picture message")
+        try {
+            val id = uri.lastPathSegment ?: error("no id for a picture message")
+            for (a in m.addr) {
+                contentResolver.insert(Uri.parse("content://mms/$id/addr"), ContentValues().apply {
+                    put("address", a.address ?: "")
+                    put("type", a.type ?: MmsMatching.ADDR_TO)
+                    put("charset", a.charset ?: 106)
+                })
+            }
+            var files = 0
+            for (p in m.parts) {
+                val partUri = contentResolver.insert(Uri.parse("content://mms/$id/part"), contentValues(MmsMatching.partValues(p)))
+                    ?: error("the message store refused part of a picture message")
+                val file = p.file ?: continue
+                val copied = attachments.copy(file) {
+                    contentResolver.openOutputStream(partUri) ?: error("couldn't write part of a picture message")
+                }
+                if (copied) files++
+            }
+            return files
+        } catch (e: Exception) {
+            runCatching { contentResolver.delete(uri, null, null) }
+            throw e
+        }
     }
 
     /** Adds the numbers that aren't blocked yet. Null if cancelled while reading the phone's. */
@@ -533,7 +645,12 @@ class BackupService : Service() {
 
         fun set(category: BackupCategory, done: Int, skipped: Int = 0, notAllowed: Int = 0) {
             val old = rows[category] ?: return
-            rows[category] = CategoryProgress(category, done, maxOf(old.total, done), skipped, notAllowed)
+            rows[category] = CategoryProgress(category, done, maxOf(old.total, done), skipped, notAllowed, old.files)
+        }
+
+        fun setFiles(category: BackupCategory, files: Int) {
+            val old = rows[category] ?: return
+            rows[category] = old.copy(files = files)
         }
 
         fun publish() {

@@ -366,6 +366,7 @@ private fun CategoryBar(p: CategoryProgress, showSkipped: Boolean) {
 private fun notAllowedText(c: BackupCategory) = when (c) {
     BackupCategory.CALLS -> "voicemail entries (Android lets only the voicemail app add them)"
     BackupCategory.CONTACTS -> "contacts with only other apps' details, such as WhatsApp (not added)"
+    BackupCategory.MMS -> "picture messages still waiting to be sent (not added: Ark SMS never sends a message)"
     else -> "not allowed by Android"
 }
 
@@ -378,9 +379,14 @@ private fun DoneSummary(s: BackupJobState.Done, onFinished: () -> Unit, onSwitch
             s.categories.forEach {
                 val items = it.category.items.replaceFirstChar { c -> c.uppercase() }
                 SummaryRow("$items added", formatCount(it.added))
+                if (it.category == BackupCategory.MMS && it.files > 0) SummaryRow("Pictures, videos and audio added", formatCount(it.files))
                 SummaryRow(if (several) "$items already on the phone" else "Already on the phone", formatCount(it.skipped))
                 if (it.notAllowed > 0) SummaryRow(
-                    if (it.category == BackupCategory.CALLS) "Voicemail entries not added" else "Other apps' contacts not added",
+                    when (it.category) {
+                        BackupCategory.CALLS -> "Voicemail entries not added"
+                        BackupCategory.MMS -> "Waiting to send, not added"
+                        else -> "Other apps' contacts not added"
+                    },
                     formatCount(it.notAllowed)
                 )
             }
@@ -391,7 +397,10 @@ private fun DoneSummary(s: BackupJobState.Done, onFinished: () -> Unit, onSwitch
     } else {
         Heading(Ionicons.CheckmarkCircle, "Backup done")
         AppCard {
-            s.categories.forEach { SummaryRow(it.category.label, formatCount(it.done)) }
+            s.categories.forEach {
+                SummaryRow(it.category.label, formatCount(it.done))
+                if (it.category == BackupCategory.MMS && it.files > 0) SummaryRow("Pictures, videos and audio", formatCount(it.files))
+            }
             SummaryRow("File", s.fileName)
             SummaryRow("Size", formatBytes(s.sizeBytes))
             SummaryRow("Time taken", formatDuration(s.tookMillis))

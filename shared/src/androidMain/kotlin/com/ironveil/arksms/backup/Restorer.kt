@@ -1,6 +1,7 @@
 package com.ironveil.arksms.backup
 
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.zip.ZipInputStream
 
 /**
@@ -164,3 +165,47 @@ fun <T> readBackupContacts(input: InputStream, block: (Iterator<ContactRecord>) 
 /** The calls (`calls.jsonl`) of a backup zip, streamed. Older backups have none. */
 fun <T> readBackupCalls(input: InputStream, block: (Iterator<CallRecord>) -> T): T =
     readBackupEntry(input, BackupFormat.CALLS_ENTRY, BackupFormat::decodeCall, block)
+
+/**
+ * A [Restorer] for picture messages: skipped if the same message is on the phone; one waiting
+ * to be sent (outbox) or with no one to file it under is not allowed.
+ */
+fun mmsRestorer(
+    existingKeys: MutableSet<Long>,
+    insert: (List<MmsRecord>) -> Unit,
+    stopReason: () -> String?,
+    batchSize: Int = 10
+) = Restorer(
+    existingKeys, { listOf(MmsMatching.key(it)) },
+    prepare = { r -> MmsMatching.forRestore(r)?.takeIf { MmsMatching.conversationMembers(it).isNotEmpty() } },
+    insert = insert, stopReason = stopReason, batchSize = batchSize
+)
+
+/** The picture messages (`mms.jsonl`) of a backup zip, streamed. Older backups have none. */
+fun <T> readBackupMms(input: InputStream, block: (Iterator<MmsRecord>) -> T): T =
+    readBackupEntry(input, BackupFormat.MMS_ENTRY, BackupFormat::decodeMms, block)
+
+/**
+ * The attachment files of a backup zip (`mms/parts/…`), read from a second stream of the same
+ * file while `mms.jsonl` is read from the first. Files are asked for in the order they were
+ * written, so this only ever moves forward: one pass, nothing held in memory.
+ */
+class BackupFileReader(input: InputStream) : AutoCloseable {
+    private val zip = ZipInputStream(input.buffered())
+    private var finished = false
+
+    /** Copies the file [name] into the stream [open] gives; false if the backup doesn't have it. */
+    fun copy(name: String, open: () -> OutputStream): Boolean {
+        if (finished) return false
+        var entry = zip.nextEntry
+        while (entry != null && entry.name != name) entry = zip.nextEntry
+        if (entry == null) {
+            finished = true
+            return false
+        }
+        open().use { zip.copyTo(it, 64 * 1024) }
+        return true
+    }
+
+    override fun close() = zip.close()
+}

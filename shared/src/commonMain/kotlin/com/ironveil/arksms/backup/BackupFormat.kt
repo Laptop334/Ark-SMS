@@ -12,6 +12,8 @@ import kotlinx.serialization.json.Json
  * - `contacts.jsonl`: one [ContactRecord] per line (from 0.1.4): what Ark SMS restores from
  * - `contacts.vcf`: the same contacts as standard vCards made by Android, for any contacts app
  * - `blocked.jsonl`: one [BlockedRecord] per line (from 0.1.5)
+ * - `mms.jsonl`: one [MmsRecord] per line (from 0.1.6), followed by `mms/parts/<id>_<n>`: the
+ *   pictures, videos and audio of those messages, in the same order as the lines
  *
  * Rules: [FORMAT_VERSION] goes up when the format changes; **never rename a stored key** (the
  * `@SerialName`s below); unknown keys are ignored and missing keys get defaults, so older files
@@ -25,6 +27,9 @@ object BackupFormat {
     const val CONTACTS_ENTRY = "contacts.jsonl"
     const val CONTACTS_VCF_ENTRY = "contacts.vcf"
     const val BLOCKED_ENTRY = "blocked.jsonl"
+    const val MMS_ENTRY = "mms.jsonl"
+    /** Folder of picture-message attachments: `mms/parts/<message id>_<part number>`. */
+    const val MMS_PARTS_PREFIX = "mms/parts/"
     const val FILE_PREFIX = "ArkSMS_backup_"
     const val FILE_EXTENSION = ".zip"
 
@@ -50,6 +55,9 @@ object BackupFormat {
     fun decodeContact(line: String): ContactRecord = json.decodeFromString(ContactRecord.serializer(), line)
     fun encodeBlocked(record: BlockedRecord): String = json.encodeToString(BlockedRecord.serializer(), record)
     fun decodeBlocked(line: String): BlockedRecord = json.decodeFromString(BlockedRecord.serializer(), line)
+    fun encodeMms(record: MmsRecord): String = json.encodeToString(MmsRecord.serializer(), record)
+    fun decodeMms(line: String): MmsRecord = json.decodeFromString(MmsRecord.serializer(), line)
+    fun mmsPartEntry(messageId: Long, partNumber: Int) = "$MMS_PARTS_PREFIX${messageId}_$partNumber"
     fun encodeManifest(m: BackupManifest): String = json.encodeToString(BackupManifest.serializer(), m)
     fun decodeManifest(text: String): BackupManifest = json.decodeFromString(BackupManifest.serializer(), text)
 
@@ -65,7 +73,7 @@ enum class BackupCategory(
     val items: String
 ) {
     SMS("sms", "Texts", true, "texts"),
-    MMS("mms", "Picture messages (MMS)", false, "picture messages"),
+    MMS("mms", "Picture messages (MMS)", true, "picture messages"),
     CALLS("calls", "Call log", true, "calls"),
     CONTACTS("contacts", "Contacts", true, "contacts"),
     BLOCKED("blocked", "Blocked numbers", true, "blocked numbers");
@@ -77,7 +85,7 @@ enum class BackupCategory(
             CALLS -> BackupFormat.CALLS_ENTRY
             CONTACTS -> BackupFormat.CONTACTS_ENTRY
             BLOCKED -> BackupFormat.BLOCKED_ENTRY
-            else -> null
+            MMS -> BackupFormat.MMS_ENTRY
         }
 
     companion object {
@@ -226,4 +234,86 @@ data class BlockedRecord(
     @SerialName("original_number") val originalNumber: String? = null,
     /** The same number in international form, when Android worked it out. */
     @SerialName("e164_number") val e164Number: String? = null
+)
+
+/**
+ * One picture message (MMS), with Android's own `Telephony.Mms` column names as keys, plus who
+ * was in the conversation ([members]), its addresses ([addr]) and its parts ([parts]). Every
+ * field is optional: a phone that lacks a column just leaves it out.
+ */
+@Serializable
+data class MmsRecord(
+    @SerialName("_id") val id: Long? = null,
+    @SerialName("thread_id") val threadId: Long? = null,
+    /** Seconds since 1970 (MMS times are in seconds, texts in milliseconds). */
+    @SerialName("date") val date: Long? = null,
+    @SerialName("date_sent") val dateSent: Long? = null,
+    /** 1 inbox, 2 sent, 3 drafts, 4 outbox. */
+    @SerialName("msg_box") val msgBox: Int? = null,
+    @SerialName("read") val read: Int? = null,
+    @SerialName("seen") val seen: Int? = null,
+    @SerialName("text_only") val textOnly: Int? = null,
+    @SerialName("m_id") val messageId: String? = null,
+    @SerialName("sub") val subject: String? = null,
+    @SerialName("sub_cs") val subjectCharset: Int? = null,
+    @SerialName("ct_t") val contentType: String? = null,
+    @SerialName("ct_l") val contentLocation: String? = null,
+    @SerialName("exp") val expiry: Long? = null,
+    @SerialName("m_cls") val messageClass: String? = null,
+    /** 128 sent, 130 waiting to download, 132 received. */
+    @SerialName("m_type") val messageType: Int? = null,
+    @SerialName("v") val version: Int? = null,
+    @SerialName("m_size") val messageSize: Long? = null,
+    @SerialName("pri") val priority: Int? = null,
+    @SerialName("rr") val readReport: Int? = null,
+    @SerialName("rpt_a") val reportAllowed: Int? = null,
+    @SerialName("resp_st") val responseStatus: Int? = null,
+    @SerialName("st") val status: Int? = null,
+    @SerialName("tr_id") val transactionId: String? = null,
+    @SerialName("retr_st") val retrieveStatus: Int? = null,
+    @SerialName("retr_txt") val retrieveText: String? = null,
+    @SerialName("retr_txt_cs") val retrieveTextCharset: Int? = null,
+    @SerialName("read_status") val readStatus: Int? = null,
+    @SerialName("ct_cls") val contentClass: Int? = null,
+    @SerialName("resp_txt") val responseText: String? = null,
+    @SerialName("d_tm") val deliveryTime: Long? = null,
+    @SerialName("d_rpt") val deliveryReport: Int? = null,
+    @SerialName("locked") val locked: Int? = null,
+    @SerialName("sub_id") val subId: Long? = null,
+    @SerialName("creator") val creator: String? = null,
+    /** Everyone in the conversation (not this phone's own number), so a group comes back as the same group. */
+    @SerialName("members") val members: List<String> = emptyList(),
+    /** Sender and recipients: rows of `content://mms/<id>/addr`. */
+    @SerialName("addr") val addr: List<MmsAddr> = emptyList(),
+    /** The text, pictures, video, audio and layout: rows of `content://mms/<id>/part`. */
+    @SerialName("parts") val parts: List<MmsPartRecord> = emptyList()
+)
+
+/** One address of a picture message. [type]: 137 from, 151 to, 130 cc, 129 bcc. */
+@Serializable
+data class MmsAddr(
+    @SerialName("address") val address: String? = null,
+    @SerialName("type") val type: Int? = null,
+    @SerialName("charset") val charset: Int? = null
+)
+
+/**
+ * One part of a picture message. Text parts keep their words in [text]; a picture, video or
+ * audio part's bytes are the zip entry named in [file].
+ */
+@Serializable
+data class MmsPartRecord(
+    @SerialName("seq") val seq: Int? = null,
+    @SerialName("ct") val contentType: String? = null,
+    @SerialName("name") val name: String? = null,
+    @SerialName("chset") val charset: Int? = null,
+    @SerialName("cd") val contentDisposition: String? = null,
+    @SerialName("fn") val filename: String? = null,
+    @SerialName("cid") val contentId: String? = null,
+    @SerialName("cl") val contentLocation: String? = null,
+    @SerialName("ctt_s") val ctStart: Int? = null,
+    @SerialName("ctt_t") val ctType: String? = null,
+    @SerialName("text") val text: String? = null,
+    /** The zip entry with this part's bytes (`mms/parts/<id>_<n>`), if it has any. */
+    @SerialName("file") val file: String? = null
 )

@@ -14,7 +14,9 @@ data class CategoryProgress(
     val done: Int,
     val total: Int,
     val skipped: Int = 0,
-    val notAllowed: Int = 0
+    val notAllowed: Int = 0,
+    /** Picture messages only: pictures, videos and audio saved (backup) or added (restore). */
+    val files: Int = 0
 ) {
     val added get() = done - skipped - notAllowed
 }

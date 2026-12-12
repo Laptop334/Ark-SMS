@@ -37,6 +37,7 @@ import com.ironveil.arksms.backup.BackupFolderAccess
 import com.ironveil.arksms.backup.BackupJobState
 import com.ironveil.arksms.backup.ContactAccount
 import com.ironveil.arksms.rememberContactAccounts
+import com.ironveil.arksms.rememberCanBlockNumbers
 import com.ironveil.arksms.ionicons.PeopleOutline
 import com.ironveil.arksms.ionicons.PersonCircleOutline
 import com.ironveil.arksms.ionicons.PhonePortraitOutline
@@ -93,7 +94,8 @@ fun RestoreScreen(
     /** After the account (if contacts are ticked): the default-app step for texts, or start. */
     fun afterAccount() {
         choosingAccount = false
-        if (BackupCategory.SMS in selected && !sms.isDefault) explaining = true else startRestore()
+        val needsRole = BackupCategory.SMS in selected || BackupCategory.BLOCKED in selected
+        if (needsRole && !sms.isDefault) explaining = true else startRestore()
     }
     val permission = rememberBackupPermissionRequest(restore = true) { granted ->
         // Texts need the default-app role (a later step); calls and contacts need their
@@ -125,6 +127,8 @@ fun RestoreScreen(
                 onBack = { choosingAccount = false }
             )
             explaining -> Explain(
+                purpose = "Android only lets the default texting app add texts and blocked numbers to the phone, so Ark SMS asks to be it while it restores.",
+                whenDone = "When the restore is done, tap Switch back and pick your usual texting app again.",
                 refused = refused,
                 onMakeDefault = {
                     sms.request { granted ->
@@ -213,7 +217,10 @@ private fun FileDetails(
 
     if (m != null) {
         // Everything Ark SMS can restore from this file starts ticked
-        val restorable = BackupCategory.entries.filter { it.availableNow && (m.counts[it.key] ?: 0) > 0 }.map { it.key }
+        val canBlock = rememberCanBlockNumbers()
+        val restorable = BackupCategory.entries
+            .filter { it.availableNow && (m.counts[it.key] ?: 0) > 0 && (it != BackupCategory.BLOCKED || canBlock) }
+            .map { it.key }
         LaunchedEffect(m) { if (ticked == null) onTicked(restorable) }
         val on = ticked ?: restorable
         SectionTitle("What to restore")
@@ -239,6 +246,7 @@ private fun FileDetails(
                         Text(
                             when {
                                 !c.availableNow -> "Coming in a later version"
+                                c == BackupCategory.BLOCKED && !canBlock && (count ?: 0) > 0 -> "This phone's user can't block numbers"
                                 count == null || count == 0 -> "Not in this backup"
                                 else -> "${formatCount(count)} in this backup"
                             },
@@ -254,7 +262,9 @@ private fun FileDetails(
                 append("Only what's missing is added. Items already on the phone are skipped, and nothing on the phone is changed or deleted.")
                 if (BackupCategory.CONTACTS.key in on) append(" Ark SMS will ask to read and add contacts, then which account to add them to.")
                 if (BackupCategory.CALLS.key in on) append(" Ark SMS will ask to read and add to your call log.")
-                if (BackupCategory.SMS.key in on) append(" For texts, Ark SMS is your texting app for a moment (next screen).")
+                if (BackupCategory.SMS.key in on || BackupCategory.BLOCKED.key in on) {
+                    append(" For texts and blocked numbers, Ark SMS is your texting app for a moment.")
+                }
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -309,15 +319,28 @@ private fun AccountChoice(onPick: (ContactAccount) -> Unit, onBack: () -> Unit) 
     }
 }
 
+/**
+ * Why Ark SMS asks to be the default texting app ([purpose]), what happens meanwhile, and the
+ * button that asks Android. Used by restores and by backups of blocked numbers. [extra] adds
+ * buttons under the request (for example "Back up without blocked numbers" after a refusal).
+ */
 @Composable
-private fun Explain(refused: Boolean, onMakeDefault: () -> Unit, onOpenSettings: () -> Unit, onBack: () -> Unit) {
+internal fun Explain(
+    purpose: String,
+    whenDone: String,
+    refused: Boolean,
+    onMakeDefault: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onBack: () -> Unit,
+    extra: @Composable () -> Unit = {}
+) {
     Heading(Ionicons.ChatbubblesOutline, "Ark SMS needs to be your texting app for a moment")
     AppCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Android only lets the default texting app add texts to the phone, so Ark SMS asks to be it while it restores.")
+            Text(purpose)
             Text("Meanwhile, any text or picture message that arrives is saved to your messages and you get a notification. Nothing is lost.")
             Text("Ark SMS never sends texts. To send one, switch back first.")
-            Text("When the restore is done, tap Switch back and pick your usual texting app again.")
+            Text(whenDone)
         }
     }
     if (refused) {
@@ -333,6 +356,7 @@ private fun Explain(refused: Boolean, onMakeDefault: () -> Unit, onOpenSettings:
         OutlinedButton(onClick = onOpenSettings, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Text("Open Default apps")
         }
+        extra()
     }
     OutlinedButton(onClick = onBack, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
         Text("Back")
@@ -358,5 +382,6 @@ internal fun describe(file: BackupFileInfo): String = buildList {
     file.manifest?.counts?.get(BackupCategory.SMS.key)?.let { add("${formatCount(it)} texts") }
     file.manifest?.counts?.get(BackupCategory.CALLS.key)?.let { add("${formatCount(it)} calls") }
     file.manifest?.counts?.get(BackupCategory.CONTACTS.key)?.let { add("${formatCount(it)} contacts") }
+    file.manifest?.counts?.get(BackupCategory.BLOCKED.key)?.let { add("${formatCount(it)} blocked") }
     add(formatBytes(file.sizeBytes))
 }.joinToString(" · ")

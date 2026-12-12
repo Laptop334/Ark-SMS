@@ -20,7 +20,12 @@ class BackupRunner(
     private val isCancelled: () -> Boolean
 ) {
     sealed interface Result {
-        data class Completed(val smsCount: Int, val callCount: Int = 0, val contactCount: Int = 0) : Result
+        data class Completed(
+            val smsCount: Int,
+            val callCount: Int = 0,
+            val contactCount: Int = 0,
+            val blockedCount: Int = 0
+        ) : Result
         data object Cancelled : Result
     }
 
@@ -92,7 +97,8 @@ class BackupRunner(
                 return Result.Completed(
                     counts[BackupCategory.SMS] ?: 0,
                     counts[BackupCategory.CALLS] ?: 0,
-                    counts[BackupCategory.CONTACTS] ?: 0
+                    counts[BackupCategory.CONTACTS] ?: 0,
+                    counts[BackupCategory.BLOCKED] ?: 0
                 )
             }
         } finally {

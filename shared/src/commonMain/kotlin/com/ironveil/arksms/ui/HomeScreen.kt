@@ -87,7 +87,7 @@ fun HomeScreen(
         ActionCard(
             Ionicons.CloudUploadOutline, "Back up now",
             (job as? BackupJobState.Running)?.let { "Backing up… ${(it.fraction * 100).toInt()}%. Tap to watch." }
-                ?: "Texts, call log and contacts for now. Picture messages and blocked numbers come in later versions.",
+                ?: "Texts, call log, contacts and blocked numbers for now. Picture messages come in a later version.",
             onClick = onBackUpNow
         )
         ActionCard(

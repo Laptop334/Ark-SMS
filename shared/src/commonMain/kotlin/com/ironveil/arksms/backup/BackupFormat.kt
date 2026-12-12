@@ -11,6 +11,7 @@ import kotlinx.serialization.json.Json
  * - `calls.jsonl`: one [CallRecord] per line (from 0.1.3; older files just don't have it)
  * - `contacts.jsonl`: one [ContactRecord] per line (from 0.1.4): what Ark SMS restores from
  * - `contacts.vcf`: the same contacts as standard vCards made by Android, for any contacts app
+ * - `blocked.jsonl`: one [BlockedRecord] per line (from 0.1.5)
  *
  * Rules: [FORMAT_VERSION] goes up when the format changes; **never rename a stored key** (the
  * `@SerialName`s below); unknown keys are ignored and missing keys get defaults, so older files
@@ -23,6 +24,7 @@ object BackupFormat {
     const val CALLS_ENTRY = "calls.jsonl"
     const val CONTACTS_ENTRY = "contacts.jsonl"
     const val CONTACTS_VCF_ENTRY = "contacts.vcf"
+    const val BLOCKED_ENTRY = "blocked.jsonl"
     const val FILE_PREFIX = "ArkSMS_backup_"
     const val FILE_EXTENSION = ".zip"
 
@@ -46,6 +48,8 @@ object BackupFormat {
     fun decodeCall(line: String): CallRecord = json.decodeFromString(CallRecord.serializer(), line)
     fun encodeContact(record: ContactRecord): String = json.encodeToString(ContactRecord.serializer(), record)
     fun decodeContact(line: String): ContactRecord = json.decodeFromString(ContactRecord.serializer(), line)
+    fun encodeBlocked(record: BlockedRecord): String = json.encodeToString(BlockedRecord.serializer(), record)
+    fun decodeBlocked(line: String): BlockedRecord = json.decodeFromString(BlockedRecord.serializer(), line)
     fun encodeManifest(m: BackupManifest): String = json.encodeToString(BackupManifest.serializer(), m)
     fun decodeManifest(text: String): BackupManifest = json.decodeFromString(BackupManifest.serializer(), text)
 
@@ -64,7 +68,7 @@ enum class BackupCategory(
     MMS("mms", "Picture messages (MMS)", false, "picture messages"),
     CALLS("calls", "Call log", true, "calls"),
     CONTACTS("contacts", "Contacts", true, "contacts"),
-    BLOCKED("blocked", "Blocked numbers", false, "blocked numbers");
+    BLOCKED("blocked", "Blocked numbers", true, "blocked numbers");
 
     /** The file in the backup zip holding this category, if it has one yet. */
     val entry: String?
@@ -72,6 +76,7 @@ enum class BackupCategory(
             SMS -> BackupFormat.SMS_ENTRY
             CALLS -> BackupFormat.CALLS_ENTRY
             CONTACTS -> BackupFormat.CONTACTS_ENTRY
+            BLOCKED -> BackupFormat.BLOCKED_ENTRY
             else -> null
         }
 
@@ -212,3 +217,13 @@ data class ContactData(
         data13?.let { "data13" to it }, data14?.let { "data14" to it }, data15?.let { "data15" to it }
     )
 }
+
+/** One blocked number, with Android's own `BlockedNumberContract` column names as keys. */
+@Serializable
+data class BlockedRecord(
+    @SerialName("_id") val id: Long? = null,
+    /** The number (or email, or short code) as it was blocked. */
+    @SerialName("original_number") val originalNumber: String? = null,
+    /** The same number in international form, when Android worked it out. */
+    @SerialName("e164_number") val e164Number: String? = null
+)

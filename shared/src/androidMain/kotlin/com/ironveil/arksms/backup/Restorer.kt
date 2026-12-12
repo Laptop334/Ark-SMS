@@ -145,6 +145,18 @@ fun <R, T> readBackupEntry(
 fun <T> readBackupTexts(input: InputStream, block: (Iterator<SmsRecord>) -> T): T =
     readBackupEntry(input, BackupFormat.SMS_ENTRY, BackupFormat::decodeSms, block)
 
+/** A [Restorer] for blocked numbers: skipped if the number is already blocked. */
+fun blockedRestorer(
+    existingKeys: MutableSet<Long>,
+    insert: (List<BlockedRecord>) -> Unit,
+    stopReason: () -> String?,
+    batchSize: Int = 50
+) = Restorer(existingKeys, BlockedMatching::keys, prepare = BlockedMatching::forRestore, insert = insert, stopReason = stopReason, batchSize = batchSize)
+
+/** The blocked numbers (`blocked.jsonl`) of a backup zip, streamed. Older backups have none. */
+fun <T> readBackupBlocked(input: InputStream, block: (Iterator<BlockedRecord>) -> T): T =
+    readBackupEntry(input, BackupFormat.BLOCKED_ENTRY, BackupFormat::decodeBlocked, block)
+
 /** The contacts (`contacts.jsonl`) of a backup zip, streamed. Older backups have none. */
 fun <T> readBackupContacts(input: InputStream, block: (Iterator<ContactRecord>) -> T): T =
     readBackupEntry(input, BackupFormat.CONTACTS_ENTRY, BackupFormat::decodeContact, block)

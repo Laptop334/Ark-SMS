@@ -186,6 +186,14 @@ actual fun rememberBackupPermissionRequest(restore: Boolean, onResult: (granted:
 }
 
 @Composable
+actual fun rememberCanBlockNumbers(): Boolean {
+    val context = LocalContext.current
+    return remember {
+        runCatching { android.provider.BlockedNumberContract.canCurrentUserBlockNumbers(context) }.getOrDefault(true)
+    }
+}
+
+@Composable
 actual fun rememberContactAccounts(): () -> List<ContactAccount> {
     val context = LocalContext.current.applicationContext
     return remember { { contactAccounts(context) } }

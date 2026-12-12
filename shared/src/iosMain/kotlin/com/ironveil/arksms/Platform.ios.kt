@@ -47,6 +47,9 @@ private object NoBackups : com.ironveil.arksms.backup.BackupController, com.iron
 }
 
 @Composable
+actual fun rememberCanBlockNumbers(): Boolean = false
+
+@Composable
 actual fun rememberContactAccounts(): () -> List<com.ironveil.arksms.backup.ContactAccount> = { emptyList() }
 
 @Composable

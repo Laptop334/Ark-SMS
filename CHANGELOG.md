@@ -3,6 +3,15 @@
 Every version of the app, newest first. The version number is set in `version.properties`.
 Ark SMS has no database; settings only.
 
+## 0.1.5 (build 6) - 2026-12-11
+
+- Back up blocked numbers into `blocked.jsonl`. Android lets only the default texting app read
+  them, so Ark SMS asks to be it for a moment (explain screen first; "Back up without blocked
+  numbers" if you say no), then offers Switch back.
+- Restore blocked numbers: only numbers not blocked yet are added (matched on the last 10
+  digits). Restoring texts or blocked numbers asks for the default texting app.
+- Restore order is contacts, blocked numbers, texts, calls.
+
 ## 0.1.4 (build 5) - 2026-12-11
 
 - Back up contacts: `contacts.jsonl` (every contact with all its details, photos full size)

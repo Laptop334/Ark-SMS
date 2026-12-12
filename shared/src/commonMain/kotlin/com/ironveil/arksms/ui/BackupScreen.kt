@@ -53,6 +53,9 @@ import com.ironveil.arksms.ionicons.FolderOpenOutline
 import com.ironveil.arksms.ionicons.Ionicons
 import com.ironveil.arksms.ionicons.SquareOutline
 import com.ironveil.arksms.rememberBackupPermissionRequest
+import com.ironveil.arksms.rememberCanBlockNumbers
+import com.ironveil.arksms.rememberDefaultSmsAppState
+import com.ironveil.arksms.DefaultSmsAppState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -70,6 +73,7 @@ fun BackupScreen(
     onFinished: () -> Unit
 ) {
     val state by controller.state.collectAsState()
+    val sms = rememberDefaultSmsAppState()
     // Leaving after Done, Cancelled or Failed puts the job back to Idle (a running one keeps going)
     DisposableEffect(Unit) { onDispose { controller.clearFinished() } }
 
@@ -79,8 +83,12 @@ fun BackupScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         when (val s = state) {
-            BackupJobState.Idle -> Checklist(folder, folderAccess, controller, onPickFolder)
-            else -> JobStatus(s, onCancel = controller::cancel, onFinished = onFinished, onSwitchBack = null)
+            BackupJobState.Idle -> Checklist(folder, folderAccess, controller, sms, onPickFolder)
+            // Switch back after backing up blocked numbers (Ark SMS was the default texting app)
+            else -> JobStatus(
+                s, onCancel = controller::cancel, onFinished = onFinished,
+                onSwitchBack = if (sms.isDefault) sms.openDefaultAppsSettings else null
+            )
         }
     }
 }
@@ -118,7 +126,7 @@ internal fun JobStatus(
             )
         } else Outcome(
             Ionicons.CloseCircleOutline, "Backup cancelled",
-            "The half-made file was deleted, so no broken backup is left behind.", onFinished, null
+            "The half-made file was deleted, so no broken backup is left behind.", onFinished, onSwitchBack
         )
         is BackupJobState.Failed -> Outcome(
             Ionicons.AlertCircleOutline, if (restore) "Restore didn't finish" else "Backup didn't finish",
@@ -132,27 +140,66 @@ private fun Checklist(
     folder: String?,
     folderAccess: BackupFolderAccess,
     controller: BackupController,
+    sms: DefaultSmsAppState,
     onPickFolder: () -> Unit
 ) {
+    val canBlock = rememberCanBlockNumbers()
+    var explaining by rememberSaveable { mutableStateOf(false) }
+    var refused by rememberSaveable { mutableStateOf(false) }
     var ticked by rememberSaveable { mutableStateOf(BackupCategory.entries.filter { it.availableNow }.map { it.key }.toSet()) }
     var denied by rememberSaveable { mutableStateOf(false) }
     val folderName by produceState<String?>(null, folder) {
         value = folder?.let { withContext(Dispatchers.Default) { folderAccess.displayName(it) } }
     }
-    val chosen = BackupCategory.entries.filter { it.availableNow && it.key in ticked }.toSet()
+    val usable = BackupCategory.entries.filter { it.availableNow && (it != BackupCategory.BLOCKED || canBlock) }
+    val chosen = usable.filter { it.key in ticked }.toSet()
+    fun start(categories: Set<BackupCategory>) {
+        explaining = false
+        if (folder != null && categories.isNotEmpty()) controller.start(folder, categories)
+    }
     val permission = rememberBackupPermissionRequest(restore = false) { granted ->
         denied = !granted
-        if (granted && folder != null) controller.start(folder, chosen)
+        when {
+            !granted -> {}
+            // Only the default texting app may read blocked numbers
+            BackupCategory.BLOCKED in chosen && !sms.isDefault -> explaining = true
+            else -> start(chosen)
+        }
+    }
+    if (explaining) {
+        Explain(
+            purpose = "Android only lets the default texting app read your blocked numbers, so Ark SMS asks to be it while it backs them up.",
+            whenDone = "When the backup is done, tap Switch back and pick your usual texting app again.",
+            refused = refused,
+            onMakeDefault = {
+                sms.request { granted ->
+                    refused = !granted
+                    if (granted) start(chosen)
+                }
+            },
+            onOpenSettings = sms.openDefaultAppsSettings,
+            onBack = { explaining = false },
+            extra = {
+                OutlinedButton(
+                    onClick = { start(chosen - BackupCategory.BLOCKED) },
+                    enabled = (chosen - BackupCategory.BLOCKED).isNotEmpty(),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) { Text("Back up without blocked numbers") }
+            }
+        )
+        return
     }
 
     SectionTitle("What to back up")
     AppCard {
         BackupCategory.entries.forEach { category ->
-            val on = category.availableNow && category.key in ticked
+            val can = category in usable
+            val on = can && category.key in ticked
             Row(
                 modifier = Modifier.fillMaxWidth()
                     .then(
-                        if (category.availableNow) Modifier.clickable {
+                        if (can) Modifier.clickable {
                             ticked = if (on) ticked - category.key else ticked + category.key
                         } else Modifier
                     )
@@ -162,19 +209,19 @@ private fun Checklist(
                 Icon(
                     if (on) Ionicons.Checkbox else Ionicons.SquareOutline,
                     contentDescription = null,
-                    tint = if (category.availableNow) MaterialTheme.colorScheme.primary
+                    tint = if (can) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.outline,
                     modifier = Modifier.size(24.dp)
                 )
                 Column(modifier = Modifier.weight(1f).padding(start = 16.dp)) {
                     Text(
                         category.label,
-                        color = if (category.availableNow) MaterialTheme.colorScheme.onSurface
+                        color = if (can) MaterialTheme.colorScheme.onSurface
                         else MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (!category.availableNow) {
+                    if (!can) {
                         Text(
-                            "Coming in a later version",
+                            if (category.availableNow) "This phone's user can't block numbers" else "Coming in a later version",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -200,12 +247,21 @@ private fun Checklist(
     }
 
     if (chosen.isNotEmpty() && !permission.granted(chosen)) {
-        val what = chosen.joinToString(" and ") { if (it == BackupCategory.CALLS) "call log" else it.items }
+        val what = (chosen - BackupCategory.BLOCKED).joinToString(" and ") { if (it == BackupCategory.CALLS) "call log" else it.items }
         Text(
             if (denied) "Ark SMS can't back up without permission to read your $what. If Android doesn't ask again, allow it in Settings › Apps › Ark SMS › Permissions."
             else "Ark SMS will ask to read your $what. It only reads: nothing on the phone is changed. It also asks to show a progress notification.",
             style = MaterialTheme.typography.bodySmall,
             color = if (denied) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+    }
+
+    if (BackupCategory.BLOCKED in chosen && !sms.isDefault) {
+        Text(
+            "For blocked numbers, Ark SMS will ask to be your texting app for a moment.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
     }
@@ -340,7 +396,7 @@ private fun DoneSummary(s: BackupJobState.Done, onFinished: () -> Unit, onSwitch
             SummaryRow("Size", formatBytes(s.sizeBytes))
             SummaryRow("Time taken", formatDuration(s.tookMillis))
         }
-        BigButton("Done", null, onClick = onFinished)
+        SwitchBackOrDone(onFinished, onSwitchBack)
     }
 }
 

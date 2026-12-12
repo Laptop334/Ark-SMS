@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.content.ContentProviderOperation
 import android.content.ContentUris
+import android.provider.BlockedNumberContract
 import android.provider.CallLog
 import android.provider.ContactsContract
 import java.util.Base64
@@ -119,10 +120,14 @@ class BackupService : Service() {
             } catch (e: SecurityException) {
                 BackupJobState.Failed(
                     when {
+                        kind == JobKind.BACKUP && current == BackupCategory.BLOCKED ->
+                            "Android didn't let Ark SMS read your blocked numbers. Ark SMS must be the default texting app while it backs them up."
                         kind == JobKind.BACKUP ->
                             "Ark SMS isn't allowed to read your ${current.items}. Allow it in Settings › Apps › Ark SMS › Permissions."
                         current == BackupCategory.SMS ->
                             "Android didn't let Ark SMS write texts. Ark SMS must be the default texting app while it restores."
+                        current == BackupCategory.BLOCKED ->
+                            "Android didn't let Ark SMS add blocked numbers. Ark SMS must be the default texting app while it restores."
                         else ->
                             "Android didn't let Ark SMS add ${current.items}. Allow it in Settings › Apps › Ark SMS › Permissions."
                     },
@@ -180,11 +185,20 @@ class BackupService : Service() {
                     if (!it.ok) return BackupJobState.Failed("Couldn't read the contacts on this phone.")
                 }
             } else null
+            onCategory(BackupCategory.BLOCKED)
+            val blockedCursor = if (BackupCategory.BLOCKED in categories) {
+                if (!DefaultSmsApp.isDefault(this)) {
+                    return BackupJobState.Failed("Ark SMS must be the default texting app to back up blocked numbers. Start the backup again and allow it, or untick Blocked numbers.")
+                }
+                (BlockedReader.query(contentResolver) ?: return BackupJobState.Failed("Couldn't read the blocked numbers on this phone."))
+                    .also { open += it }
+            } else null
 
             val totals = buildMap {
                 smsCursor?.let { put(BackupCategory.SMS, it.count) }
                 callCursor?.let { put(BackupCategory.CALLS, it.count) }
                 contacts?.let { put(BackupCategory.CONTACTS, it.count) }
+                blockedCursor?.let { put(BackupCategory.BLOCKED, it.count) }
             }
             val name = fileNameNow()
             val progress = Progress(JobKind.BACKUP, name, totals, started)
@@ -210,6 +224,9 @@ class BackupService : Service() {
                     add(BackupRunner.Section(BackupFormat.CONTACTS_ENTRY, BackupCategory.CONTACTS, it.iterator().asSequence().map(BackupFormat::encodeContact).iterator()))
                     add(BackupRunner.Section(BackupFormat.CONTACTS_VCF_ENTRY, BackupCategory.CONTACTS, ContactsReader.vCards(contentResolver), counts = false, separator = ""))
                 }
+                blockedCursor?.let {
+                    add(BackupRunner.Section(BackupFormat.BLOCKED_ENTRY, BackupCategory.BLOCKED, BlockedReader.iterator(it).asSequence().map(BackupFormat::encodeBlocked).iterator()))
+                }
             }
             val result = runner.run(manifest(totals), sections) { category, done ->
                 onCategory(category)
@@ -224,6 +241,7 @@ class BackupService : Service() {
                         val done = when (category) {
                             BackupCategory.CALLS -> result.callCount
                             BackupCategory.CONTACTS -> result.contactCount
+                            BackupCategory.BLOCKED -> result.blockedCount
                             else -> result.smsCount
                         }
                         CategoryProgress(category, done, maxOf(total, done))
@@ -247,16 +265,17 @@ class BackupService : Service() {
     ): BackupJobState {
         val started = SystemClock.elapsedRealtime()
         val kind = JobKind.RESTORE
-        if (BackupCategory.SMS in chosen && !DefaultSmsApp.isDefault(this)) {
-            return BackupJobState.Failed("Ark SMS must be the default texting app to restore texts. Start the restore again and allow it.", kind)
+        if ((BackupCategory.SMS in chosen || BackupCategory.BLOCKED in chosen) && !DefaultSmsApp.isDefault(this)) {
+            return BackupJobState.Failed("Ark SMS must be the default texting app to restore texts and blocked numbers. Start the restore again and allow it.", kind)
         }
         val uri = Uri.parse(file)
         val fileName = DocumentFile.fromSingleUri(this, uri)?.name ?: "backup"
         val manifest = contentResolver.openInputStream(uri)?.use { readManifest(it) }
             ?: return BackupJobState.Failed("This file isn't an Ark SMS backup, or Ark SMS can't open it.", kind)
-        // Contacts first, so restored texts and calls show names straight away
+        // Contacts first, so restored texts and calls show names straight away; blocked numbers
+        // before texts and calls
         val categories = chosen.filter { it.key in manifest.included || (manifest.counts[it.key] ?: 0) > 0 }
-            .sortedBy { if (it == BackupCategory.CONTACTS) -1 else it.ordinal }
+            .sortedBy { RESTORE_ORDER.indexOf(it) }
             .ifEmpty { return BackupJobState.Failed("This backup has none of the items you ticked.", kind) }
         val totals = categories.associateWith { manifest.counts[it.key] ?: 0 }
         val progress = Progress(kind, fileName, totals, started)
@@ -268,6 +287,7 @@ class BackupService : Service() {
                 BackupCategory.SMS -> restoreTexts(uri, progress)
                 BackupCategory.CALLS -> restoreCalls(uri, progress)
                 BackupCategory.CONTACTS -> restoreContacts(uri, progress, accountType, accountName)
+                BackupCategory.BLOCKED -> restoreBlocked(uri, progress)
                 else -> continue
             } ?: return BackupJobState.Cancelled(kind, progress.categories())
             progress.set(category, result.read, result.skipped, result.notAllowed)
@@ -275,7 +295,7 @@ class BackupService : Service() {
                 return if (result.reason == "cancelled") BackupJobState.Cancelled(kind, progress.categories())
                 else BackupJobState.Failed(
                     "Ark SMS stopped being the default texting app, so the restore stopped after adding " +
-                        "${formatCount(result.added)} texts. Restoring the same file again adds the rest.",
+                        "${formatCount(result.added)} ${category.items}. Restoring the same file again adds the rest.",
                     kind
                 )
             }
@@ -358,6 +378,41 @@ class BackupService : Service() {
         return contentResolver.openInputStream(uri)?.use { input ->
             readBackupCalls(input) { calls ->
                 restorer.run(calls) { read, skipped, notAllowed -> progress.update(BackupCategory.CALLS, read, skipped, notAllowed) }
+            }
+        } ?: error("Ark SMS can't open this backup file")
+    }
+
+    /** Adds the numbers that aren't blocked yet. Null if cancelled while reading the phone's. */
+    private fun restoreBlocked(uri: Uri, progress: Progress): Restorer.Result? {
+        val existing = HashSet<Long>()
+        (BlockedReader.query(contentResolver) ?: error("couldn't read the blocked numbers on this phone")).use { c ->
+            BlockedReader.iterator(c).forEach {
+                if (BackupJobs.cancelRequested) return null
+                existing += BlockedMatching.keys(it)
+            }
+        }
+        val restorer = blockedRestorer(
+            existingKeys = existing,
+            insert = { batch ->
+                val values = batch.map { b ->
+                    ContentValues().apply {
+                        put(BlockedNumberContract.BlockedNumbers.COLUMN_ORIGINAL_NUMBER, b.originalNumber)
+                        b.e164Number?.let { put(BlockedNumberContract.BlockedNumbers.COLUMN_E164_NUMBER, it) }
+                    }
+                }.toTypedArray()
+                contentResolver.bulkInsert(BlockedNumberContract.BlockedNumbers.CONTENT_URI, values)
+            },
+            stopReason = {
+                when {
+                    BackupJobs.cancelRequested -> "cancelled"
+                    !DefaultSmsApp.isDefault(this) -> "not default"
+                    else -> null
+                }
+            }
+        )
+        return contentResolver.openInputStream(uri)?.use { input ->
+            readBackupBlocked(input) { numbers ->
+                restorer.run(numbers) { read, skipped, notAllowed -> progress.update(BackupCategory.BLOCKED, read, skipped, notAllowed) }
             }
         } ?: error("Ark SMS can't open this backup file")
     }
@@ -565,5 +620,10 @@ class BackupService : Service() {
 private fun android.database.Cursor.getStringOrNull(i: Int) = if (isNull(i)) null else getString(i)
 private fun android.database.Cursor.getLongOrNull(i: Int) = if (isNull(i)) null else getLong(i)
 
-/** The categories built so far, in the order they're backed up and restored. */
+/** The categories built so far, in the order they're backed up. */
 private val AVAILABLE = BackupCategory.entries.filter { it.availableNow }
+
+/** The order a restore goes in. */
+private val RESTORE_ORDER = listOf(
+    BackupCategory.CONTACTS, BackupCategory.BLOCKED, BackupCategory.SMS, BackupCategory.MMS, BackupCategory.CALLS
+)

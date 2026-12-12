@@ -62,6 +62,10 @@ expect fun rememberBackupPermissionRequest(restore: Boolean, onResult: (granted:
 @Composable
 expect fun rememberContactAccounts(): () -> List<com.ironveil.arksms.backup.ContactAccount>
 
+/** Whether this phone's user may block numbers at all (some work or secondary profiles can't). */
+@Composable
+expect fun rememberCanBlockNumbers(): Boolean
+
 /** A date and time in the phone's own format. */
 expect fun formatDateTime(millis: Long): String
 

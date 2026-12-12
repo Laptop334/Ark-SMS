@@ -46,6 +46,8 @@ import com.ironveil.arksms.ionicons.Ionicons
 import com.ironveil.arksms.ionicons.AddCircleOutline
 import com.ironveil.arksms.ionicons.CheckmarkOutline
 import com.ironveil.arksms.ionicons.ChevronForwardOutline
+import com.ironveil.arksms.ionicons.ChevronDownOutline
+import com.ironveil.arksms.ionicons.ChevronUpOutline
 import com.ironveil.arksms.ionicons.byNameOrDefault
 import com.ironveil.arksms.ionicons.Star
 import com.ironveil.arksms.ionicons.StarOutline
@@ -54,7 +56,9 @@ import com.ironveil.arksms.ionicons.TrashOutline
 @Composable
 fun AboutScreen() {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        // Bottom space so the last card scrolls clear of the floating toolbar
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         AppCard {
@@ -71,7 +75,70 @@ fun AboutScreen() {
                 modifier = Modifier.padding(top = 8.dp)
             )
         }
+        CreditsCard()
     }
+}
+
+/** Who made the parts inside Ark SMS, with the licence texts they ask to be passed on. */
+@Composable
+private fun CreditsCard() {
+    var showMit by rememberSaveable { mutableStateOf(false) }
+    var showApache by rememberSaveable { mutableStateOf(false) }
+    AppCard {
+        Text("Credits", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Ark SMS is built with these open-source parts. Thank you to their makers.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+        Credits.all.forEach { c ->
+            Column(modifier = Modifier.padding(top = 12.dp)) {
+                Text(c.name, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "${c.by} · ${c.license}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        LicenseToggle("MIT License (Ionicons)", showMit) { showMit = !showMit }
+        if (showMit) LicenseText(Credits.mitText)
+        LicenseToggle(Credits.APACHE, showApache) { showApache = !showApache }
+        if (showApache) LicenseText(Credits.apacheText)
+    }
+}
+
+@Composable
+private fun LicenseToggle(title: String, open: Boolean, onToggle: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onToggle).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            if (open) "Hide $title" else "Show $title",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            if (open) Ionicons.ChevronUpOutline else Ionicons.ChevronDownOutline,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun LicenseText(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp)
+    )
 }
 
 /** Settings with Appearance: theme, AMOLED, accent color. Add your own groups below. */

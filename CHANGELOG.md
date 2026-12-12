@@ -19,7 +19,10 @@ First release. Everything in 0.1.0 to 0.1.9, in one place:
 - **While Ark SMS is the texting app**, every text and picture message that arrives is saved
   and notified. Ark SMS never sends a message.
 - **Home:** Back up now, Restore, backup folder, last backup and the backup files. **Settings:**
-  theme, accent, AMOLED, Keep screen on (on by default). **About** shows the version.
+  theme, accent, AMOLED, Keep screen on (on by default). **About** shows the version and
+  Credits: Ionicons (Ionic, MIT License) and the Apache License 2.0 libraries inside the app
+  (AndroidX and Jetpack Compose, Compose Multiplatform, Kotlin and kotlinx, Guava
+  ListenableFuture, JSpecify), with both licence texts.
 - **Private:** no internet permission, no analytics, Android's automatic Google backup off.
 - **Known:** in testing, deleting a message in Google Messages also deleted the text or picture
   message with the same number in Android's message store. The restore done screen says to keep
